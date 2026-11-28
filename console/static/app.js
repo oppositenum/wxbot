@@ -470,19 +470,91 @@ async function pageChats(view, id) {
       <div class="compose"><div id="qbar"></div><textarea id="text" placeholder="输入消息，Enter 发送，Shift+Enter 换行"></textarea>
       <div class="row"><span class="faint small grow" id="sendHint">${s.send_mode === 'direct' ? '直发' : '界面发送'} · 群里写「@成员名」会变成真 @（直发）</span><button class="btn primary" id="sendBtn">发送</button></div></div>`;
     $('#back').onclick = () => $('#chat').classList.remove('open');
-    $('#text').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); } };
+    const ta = $('#text');
+    ta.onkeydown = (e) => {
+      if (atPop.open && atKey(e)) return;                  // @ 列表打开时,方向键/回车/Tab/Esc 先给列表
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+    };
+    ta.oninput = () => { if (cur && cur.is_group) atCheck(); };
+    ta.onclick = () => { if (cur && cur.is_group) atCheck(); };
     $('#sendBtn').onclick = send;
-    if ($('#atBtn')) $('#atBtn').onclick = pickMember;
+    if ($('#atBtn')) $('#atBtn').onclick = () => {           // 按钮:插入一个 @ 并打开列表
+      const pos = ta.selectionStart, v = ta.value, pre = pos > 0 && !/\s/.test(v[pos - 1]) ? ' ' : '';
+      ta.value = v.slice(0, pos) + pre + '@' + v.slice(pos);
+      ta.focus(); ta.selectionStart = ta.selectionEnd = pos + pre.length + 1; atCheck();
+    };
+    atPop.members = null;
     loadMsgs(true);
   }
-  async function pickMember() {
-    try {
-      const ms = (await A(id, `/api/groups/${encodeURIComponent(cur.username)}/members`)).filter((m) => m.wxid);
-      const nm = (m) => m.group_nick || m.name || m.nick_name || m.wxid;
-      const f = await modal({title: '@ 谁', ok: '插入', extra: `<select class="input" name="who">${ms.map((m) => `<option value="${esc(nm(m))}">${esc(nm(m))}</option>`).join('')}</select>`});
-      if (f && f.who) { const t = $('#text'); t.value += (t.value && !t.value.endsWith(' ') ? ' ' : '') + '@' + f.who + ' '; t.focus(); }
-    } catch (e) { toast(e.message, 'err'); }
+
+  // ---------- 群里输入 @ 弹出成员列表 ----------
+  const atPop = {open: false, members: null, list: [], idx: 0, start: -1};
+  const memberName = (m) => m.group_nick || m.name || m.nick_name || m.wxid;
+  async function atMembers() {
+    if (atPop.members) return atPop.members;
+    try { atPop.members = (await A(id, `/api/groups/${encodeURIComponent(cur.username)}/members`)).filter((m) => m.wxid && m.wxid !== acct(id).wxid); }
+    catch (e) { atPop.members = []; toast('读不到群成员：' + e.message, 'err'); }
+    return atPop.members;
   }
+  function atQuery() {
+    // 光标前最近的 @,中间没有空白;@ 前面是开头或空白(避免把邮箱里的 @ 当成提及)
+    const ta = $('#text'); if (!ta) return null;
+    const pos = ta.selectionStart, before = ta.value.slice(0, pos);
+    const at = before.lastIndexOf('@');
+    if (at < 0) return null;
+    const q = before.slice(at + 1);
+    if (/\s/.test(q) || q.length > 20) return null;
+    if (at > 0 && !/\s/.test(before[at - 1])) return null;
+    return {start: at, q};
+  }
+  async function atCheck() {
+    const hit = atQuery();
+    if (!hit) return atClose();
+    const ms = await atMembers();
+    const q = hit.q.toLowerCase();
+    atPop.list = ms.filter((m) => !q || [m.group_nick, m.name, m.nick_name, m.remark, m.wxid].some((v) => (v || '').toLowerCase().includes(q))).slice(0, 8);
+    atPop.start = hit.start; atPop.idx = Math.min(atPop.idx, Math.max(0, atPop.list.length - 1));
+    atDraw();
+  }
+  function atDraw() {
+    let el = $('#atPop');
+    if (!el) { el = document.createElement('div'); el.id = 'atPop'; el.className = 'at-pop'; $('.compose').prepend(el); }
+    el.hidden = false;
+    atPop.open = true;
+    el.innerHTML = atPop.list.length ? atPop.list.map((m, i) => `<div class="at-item ${i === atPop.idx ? 'on' : ''}" data-i="${i}">
+        <img class="avatar sm" src="${P('/api/avatar?username=' + encodeURIComponent(m.wxid))}" onerror="this.style.visibility='hidden'">
+        <span class="grow ellipsis">${esc(memberName(m))}</span>${m.group_nick && m.name && m.group_nick !== m.name ? `<span class="faint small ellipsis">${esc(m.name)}</span>` : ''}</div>`).join('')
+      : '<div class="at-empty faint small">没有匹配的群成员</div>';
+    $$('.at-item', el).forEach((it) => {
+      it.onmousedown = (e) => { e.preventDefault(); atPick(+it.dataset.i); };   // mousedown:不让输入框先失焦
+    });
+    const on = $('.at-item.on', el); if (on) on.scrollIntoView({block: 'nearest'});
+  }
+  function atClose() { atPop.open = false; atPop.idx = 0; const el = $('#atPop'); if (el) el.hidden = true; }
+  function atPick(i) {
+    const m = atPop.list[i]; if (!m) return atClose();
+    const ta = $('#text'), pos = ta.selectionStart, v = ta.value;
+    const ins = '@' + memberName(m) + ' ';
+    ta.value = v.slice(0, atPop.start) + ins + v.slice(pos);
+    ta.selectionStart = ta.selectionEnd = atPop.start + ins.length;
+    ta.focus(); atClose();
+  }
+  function atKey(e) {
+    if (e.isComposing) return false;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      if (!atPop.list.length) return false;
+      e.preventDefault();
+      atPop.idx = (atPop.idx + (e.key === 'ArrowDown' ? 1 : -1) + atPop.list.length) % atPop.list.length;
+      atDraw(); return true;
+    }
+    if ((e.key === 'Enter' || e.key === 'Tab') && atPop.list.length) { e.preventDefault(); atPick(atPop.idx); return true; }
+    if (e.key === 'Escape') { e.preventDefault(); atClose(); return true; }
+    return false;
+  }
+  const atOutside = (e) => { if (atPop.open && !e.target.closest('#atPop') && e.target.id !== 'text') atClose(); };
+  document.addEventListener('mousedown', atOutside);
+  onLeave(() => document.removeEventListener('mousedown', atOutside));
+
   function renderMsg(m) {
     if (m.type === 10000) return `<div class="sys">${esc(m.content)}</div>`;
     let body;

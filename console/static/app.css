@@ -27,6 +27,8 @@
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; }
+/* 手机:禁止双击放大(配合 viewport 的 user-scalable=no;iOS 只认 touch-action) */
+html { touch-action: manipulation; -webkit-text-size-adjust: 100%; }
 body {
   margin: 0; background: var(--bg); color: var(--text);
   font: 14px/1.55 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
@@ -251,10 +253,19 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; min-height:
 .login-card { width: min(380px, calc(100vw - 32px)); padding: 30px 28px; }
 
 /* 窄屏 */
-.menu-btn { display: none; }
+.menu-btn, .side-close, .side-mask { display: none; }
 @media (max-width: 860px) {
   .side { position: fixed; z-index: 40; inset: 0 auto 0 0; transform: translateX(-100%); transition: transform .18s; box-shadow: var(--shadow-l); }
   .app.side-open .side { transform: none; }
+  /* 菜单打开时盖一层半透明遮罩:点遮罩关菜单 */
+  .side-mask { display: block; position: fixed; inset: 0; z-index: 39; background: rgba(15, 23, 42, .35);
+    opacity: 0; pointer-events: none; transition: opacity .18s; }
+  .app.side-open .side-mask { opacity: 1; pointer-events: auto; }
+  .side-close { display: inline-grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 8px;
+    background: none; color: var(--text-3); font-size: 16px; cursor: pointer; }
+  .side-close:active { background: var(--gray-50); }
+  /* iPhone 点到字号 <16px 的输入框会自动放大:手机上输入框统一 16px */
+  input.input, select.input, textarea.input, .input { font-size: 16px; }
   .menu-btn { display: inline-flex; }
   .content { padding: 16px; }
   .chat-list { width: 100%; } .chat.open .chat-list { display: none; } .chat:not(.open) .chat-pane { display: none; }
@@ -268,3 +279,5 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; min-height:
 
 .note-btn { border: 0; background: none; color: var(--text-3); cursor: pointer; font-size: 14px; padding: 2px 4px; border-radius: 6px; flex: none; }
 .note-btn:hover { color: var(--brand-d); background: var(--brand-50); }
+
+.call-rec { white-space: nowrap; }

@@ -193,7 +193,7 @@ _ZDCTX = zstandard.ZstdDecompressor()
 
 TYPE_NAMES = {
     1: "文本", 3: "图片", 34: "语音", 42: "名片", 43: "视频",
-    47: "表情", 48: "位置", 49: "链接/文件/引用", 10000: "系统", 10002: "撤回",
+    47: "表情", 48: "位置", 49: "链接/文件/引用", 50: "通话", 10000: "系统", 10002: "撤回",
 }
 
 
@@ -332,9 +332,26 @@ def _video_label(content):
     return "[视频]"
 
 
+_VOIP_MSG_RE = re.compile(r"<msg>\s*(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?\s*</msg>", re.S)
+_VOIP_ROOM_RE = re.compile(r"<room_type>\s*(\d+)\s*</room_type>")
+
+
+def _voip_label(content):
+    """通话记录(type 50):<voipmsg><VoIPBubbleMsg><msg>通话时长 00:39</msg><room_type>1</room_type>…
+    → 「[语音通话] 通话时长 00:39」「[语音通话] 未应答」。room_type 1 = 语音(实测),其他值没见过,统称「通话」。"""
+    c = content or ""
+    m = _VOIP_MSG_RE.search(c)
+    text = (m.group(1).strip() if m else "")[:40]
+    room = _VOIP_ROOM_RE.search(c)
+    kind = "语音通话" if (room and room.group(1) == "1") else "通话"
+    return f"[{kind}] {text}".strip()
+
+
 def _media_placeholder(rtype, content):
     """把媒体类的内容(常是 XML)换成占位符；纯文本原样返回。"""
     c = content or ""
+    if rtype == "50" or "<voipmsg" in c:
+        return _voip_label(c)
     if rtype == "34":
         return _voice_label(c)
     if rtype == "43":

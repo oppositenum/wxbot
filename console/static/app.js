@@ -488,6 +488,7 @@ async function pageChats(view, id) {
     let body;
     if (m.type === 3) body = `<img src="${P(`/api/msgimage?chat=${encodeURIComponent(cur.username)}&id=${m.local_id}`)}" onclick="lightbox(this.src)" onerror="this.outerHTML='[图片]'">`;
     else if (m.type === 34) body = `<audio controls preload="none" src="${P(`/api/msgvoice?chat=${encodeURIComponent(cur.username)}&id=${m.local_id}`)}" style="height:32px;max-width:220px"></audio><div class="faint small">${esc(m.content)}</div>`;
+    else if (m.type === 50) body = `<span class="call-rec">📞 ${esc(String(m.content || '[通话]').replace(/^\[(语音通话|通话)\]\s*/, '') || '通话')}</span>`;
     else if (m.type === 43) body = `<img src="${P(`/api/msgvideothumb?chat=${encodeURIComponent(cur.username)}&id=${m.local_id}`)}" onerror="this.outerHTML='[视频]'"><div class="faint small">视频</div>`;
     else body = esc(m.content || `[${m.type_name || m.type}]`);
     if (m.refer) body += `<div class="refer">${esc((m.refer.displayname ? m.refer.displayname + '：' : '') + (m.refer.content || ''))}</div>`;
@@ -568,7 +569,15 @@ window.WX = {$, $$, esc, sleep, api, A, toast, modal, busy, lightbox, badge, ava
   accounts: () => accounts, loadAccounts, setTop, onLeave, fmtTime, pickChat, STATE};
 
 // ---------------- 启动 ----------------
+// 手机菜单:☰ 打开;点遮罩 / ✕ / 按 Esc / 点侧栏里任何链接(包括当前页,当前页不会触发换页)都关掉
+const closeSide = () => $('#app').classList.remove('side-open');
 $('#menuBtn').onclick = () => $('#app').classList.toggle('side-open');
+$('#sideMask').onclick = closeSide;
+$('#sideClose').onclick = closeSide;
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSide(); });
+$('.side').addEventListener('click', (e) => { if (e.target.closest('a[href]')) closeSide(); });
+// iOS Safari 不认 user-scalable=no:拦掉双指缩放手势
+document.addEventListener('gesturestart', (e) => e.preventDefault(), {passive: false});
 $('#addBtn').onclick = () => { location.hash = '#/add'; };
 $('#logoutBtn').onclick = async () => { await api('/api/console/logout', {method: 'POST'}).catch(() => {}); location.replace('/ui/login.html'); };
 (async () => {

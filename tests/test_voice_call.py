@@ -1,5 +1,6 @@
 """AI 语音通话:名字核对、名单、设置、定时电话(不真的打电话)。"""
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -46,6 +47,20 @@ class Settings(unittest.TestCase):
         self.assertEqual(s["max_minutes"], 30)
         self.assertTrue(voice_call.allowed("wxid_a"))
         self.assertFalse(voice_call.allowed("wxid_vn2w1t3doieu22"))                 # 配了名单就只认名单
+
+    def test_answer_settings_and_quiet_hours(self):
+        s = voice_call.load_settings()
+        self.assertTrue(s["answer_delay"]); self.assertEqual(s["answer_quiet"], "01:00-07:00")
+        with self.assertRaises(ValueError):
+            voice_call.save_settings({"answer_quiet": "1点到7点"})
+        self.assertEqual(voice_call.save_settings({"answer_quiet": ""})["answer_quiet"], "")
+        at = lambda h, m: time.mktime((2026, 11, 29, h, m, 0, 0, 0, -1))  # noqa: E731
+        self.assertTrue(voice_call.in_quiet("01:00-07:00", at(3, 0)))
+        self.assertFalse(voice_call.in_quiet("01:00-07:00", at(7, 0)))
+        self.assertTrue(voice_call.in_quiet("23:00-07:00", at(23, 30)))     # 跨午夜
+        self.assertTrue(voice_call.in_quiet("23:00-07:00", at(6, 59)))
+        self.assertFalse(voice_call.in_quiet("23:00-07:00", at(12, 0)))
+        self.assertFalse(voice_call.in_quiet("", at(3, 0)))
 
     def test_place_call_refuses_outside_list_and_when_busy(self):
         voice_call.save_settings({"allow": ["wxid_a"]})

@@ -87,6 +87,10 @@
               <button class="btn sm" id="vcAdd">＋ 添加联系人</button></div></div>
           <div class="setting"><div class="grow"><div class="t">自动接听</div><div class="d">名单里的人打来，AI 自动接起来跟他聊。名单外的人打来不接。</div></div>
             <label class="switch"><input type="checkbox" id="vcAuto" ${cfg.auto_answer ? 'checked' : ''}><span></span></label></div>
+          <div class="setting"><div class="grow"><div class="t">像人一样稍等再接</div><div class="d">来电后随机等 2～5 秒再接，不要每次都秒接（秒接太像机器）。</div></div>
+            <label class="switch"><input type="checkbox" id="vcDelay" ${cfg.answer_delay !== false ? 'checked' : ''}><span></span></label></div>
+          <div class="setting"><div class="grow"><div class="t">夜里不自动接</div><div class="d">这个时间段来电只响不接，像人睡着了。可以跨午夜，比如 23:00-07:00；留空 = 全天都接。</div></div>
+            <input class="input" id="vcQuiet" style="width:150px" placeholder="01:00-07:00" value="${esc(cfg.answer_quiet || '')}"></div>
           <div class="setting"><div class="grow"><div class="t">允许别人在聊天里让我给他打电话</div><div class="d">打开后，名单外的人在聊天里说「明天 8 点给我打电话」也会创建定时电话（只能打给他自己）。</div></div>
             <label class="switch"><input type="checkbox" id="vcSelf" ${cfg.self_request ? 'checked' : ''}><span></span></label></div>
           <div class="setting"><div class="grow"><div class="t">定时电话没接通时，改发文字提醒</div><div class="d">对方没接、拒接，或者当时正在别的通话里。</div></div>
@@ -140,7 +144,7 @@
       $$('[data-rm]', view).forEach((a) => a.onclick = (e) => { e.preventDefault(); cfg.allow = cfg.allow.filter((x) => x.username !== a.dataset.rm); draw(); toast('已移除，记得保存'); });
       $('#vcSave').onclick = (e) => busy(e.currentTarget, async () => {
         cfg = await A(id, '/api/voicecall/settings', {method: 'POST', json: {allow: cfg.allow || [], auto_answer: $('#vcAuto').checked,
-          self_request: $('#vcSelf').checked, fallback_text: $('#vcFb').checked, max_minutes: +$('#vcMax').value || 5, precall_text: $('#vcPre').value}});
+          self_request: $('#vcSelf').checked, fallback_text: $('#vcFb').checked, answer_delay: $('#vcDelay').checked, answer_quiet: $('#vcQuiet').value.trim(), max_minutes: +$('#vcMax').value || 5, precall_text: $('#vcPre').value}});
         toast('已保存'); draw();
       });
       $$('[data-c]', view).forEach((el) => el.querySelector('.row').onclick = () => {

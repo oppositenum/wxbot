@@ -671,6 +671,8 @@ class CallWindow:
 DEFAULTS = {
     "allow": [],                 # 允许拨打 / 自动接听的联系人 [{"username","name"}]
     "auto_answer": False,        # 名单里的人打来自动接听
+    "answer_delay": True,        # 接听前随机等 2~5 秒(像人去拿手机,别每次秒接)
+    "answer_quiet": "01:00-07:00",   # 这个时间段只响不接;空 = 全天都接
     "self_request": False,       # 允许名单外的人在聊天里让机器人给「他自己」打电话
     "max_minutes": 5,
     "fallback_text": True,       # 定时电话没接通 → 改发文字提醒
@@ -695,11 +697,16 @@ def load_settings():
 
 def save_settings(patch):
     d = load_settings()
-    for k in ("auto_answer", "self_request", "fallback_text"):
+    for k in ("auto_answer", "self_request", "fallback_text", "answer_delay"):
         if k in patch:
             d[k] = bool(patch[k])
     if "max_minutes" in patch:
         d["max_minutes"] = max(1, min(30, int(patch["max_minutes"] or 5)))
+    if "answer_quiet" in patch:
+        q = str(patch["answer_quiet"] or "").strip()
+        if q and not re.fullmatch(r"\d{1,2}:\d{2}-\d{1,2}:\d{2}", q):
+            raise ValueError("时间段格式:01:00-07:00")
+        d["answer_quiet"] = q
     if "precall_text" in patch:
         d["precall_text"] = str(patch["precall_text"] or "")[:60]
     if "allow" in patch:
@@ -719,6 +726,18 @@ def save_settings(patch):
         json.dump(d, f, ensure_ascii=False, indent=2)
     os.replace(tmp, p)
     return d
+
+
+def in_quiet(spec, now=None):
+    """spec「01:00-07:00」,可跨午夜(「23:00-07:00」)。"""
+    if not spec:
+        return False
+    a, b = spec.split("-")
+    tm = time.localtime(now)
+    cur = tm.tm_hour * 60 + tm.tm_min
+    sa = int(a.split(":")[0]) * 60 + int(a.split(":")[1])
+    sb = int(b.split(":")[0]) * 60 + int(b.split(":")[1])
+    return sa <= cur < sb if sa <= sb else (cur >= sa or cur < sb)
 
 
 def allowed(username, settings=None):
@@ -1384,6 +1403,9 @@ def watch_once(known):
     if not caller:
         print(f"[语音通话] 来电不在名单里(或名字没认准),不接:{who!r} / {text[:40]!r}", flush=True)
         return False
+    if in_quiet(s.get("answer_quiet")):
+        print(f"[语音通话] {caller.get('name')} 来电,现在是不自动接听的时间段({s.get('answer_quiet')}),只响不接", flush=True)
+        return False
     if not _lock.acquire(blocking=False):
         return False
     call_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
@@ -1399,6 +1421,15 @@ def watch_once(known):
             log = Log(out_dir)
             log("incoming", ocr=text[:80], caller=who, window=info)
             audio_setup(log)                           # 接听前把默认设备设好,微信新开的流直接走对
+            if s.get("answer_delay", True):
+                import random
+                wait = round(random.uniform(2.0, 5.0), 1)
+                time.sleep(wait)
+                if w not in wechat_windows():          # 等的时候对方挂了
+                    log("caller_gave_up", waited=wait)
+                    raise CallError("对方在接听前挂断了")
+                shot(png)                              # 弹窗可能挪了位置,重新截图找按钮
+                log("answer_delay", waited=wait)
             before = set(wechat_windows())
             pos = _find_green(png, info["box"])
             if not pos:

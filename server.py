@@ -1249,7 +1249,7 @@ def api_voicecall_settings_set():
     from core import voice_call
     d = request.get_json(force=True, silent=True) or {}
     d = {k: v for k, v in d.items() if k in ("allow", "auto_answer", "self_request", "max_minutes",
-                                             "fallback_text", "precall_text")}
+                                             "fallback_text", "precall_text", "answer_delay", "answer_quiet")}
     try:
         s = voice_call.save_settings(d)
     except (TypeError, ValueError) as e:
@@ -1273,7 +1273,8 @@ def api_voicecall_events(call_id):
     keep = ("persona", "prepared", "chat_open", "chat_open_failed", "precall_text", "dialed", "connected",
             "connected_by_voice", "not_connected", "speak_opener", "turn", "rethink", "barge_in", "echo_ignored",
             "fragment_ignored", "remote_hangup", "hangup_click", "call_end", "incoming", "answer_click",
-            "vocabulary", "vocabulary_error", "asr_error", "dial_retry", "dial_failed")
+            "vocabulary", "vocabulary_error", "asr_error", "dial_retry", "dial_failed", "answer_delay",
+            "caller_gave_up", "call_window")
     return jsonify({"ok": True, "events": [e for e in ev if e.get("kind") in keep]})
 
 

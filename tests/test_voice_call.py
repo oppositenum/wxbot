@@ -38,6 +38,14 @@ class Settings(unittest.TestCase):
         p = patch.object(voice_call.config, "account_dir", return_value=self.tmp.name)
         p.start(); self.addCleanup(p.stop); self.addCleanup(self.tmp.cleanup)
 
+    def test_master_switch_defaults_off(self):
+        self.assertFalse(voice_call.load_settings()["enabled"])
+        with self.assertRaises(voice_call.CallError) as cm:
+            voice_call.place_call("wxid_vn2w1t3doieu22")
+        self.assertIn("没开", str(cm.exception))
+        self.assertFalse(voice_call.watch_once(set()))                 # 关着:连来电都不看
+        self.assertTrue(voice_call.save_settings({"enabled": True})["enabled"])
+
     def test_allow_list_defaults_to_test_account_only(self):
         self.assertTrue(voice_call.allowed("wxid_vn2w1t3doieu22"))
         self.assertFalse(voice_call.allowed("wxid_other"))
@@ -63,7 +71,7 @@ class Settings(unittest.TestCase):
         self.assertFalse(voice_call.in_quiet("", at(3, 0)))
 
     def test_place_call_refuses_outside_list_and_when_busy(self):
-        voice_call.save_settings({"allow": ["wxid_a"]})
+        voice_call.save_settings({"allow": ["wxid_a"], "enabled": True})
         with self.assertRaises(voice_call.CallError):
             voice_call.place_call("wxid_b")
         self.assertTrue(voice_call._lock.acquire(blocking=False))
@@ -95,6 +103,9 @@ class ScheduledCall(unittest.TestCase):
     def test_call_task_needs_allow_list_or_own_request(self):
         voice_call.save_settings({"allow": ["wxid_mom"]})
         t, err = schedule.add_task("吃药", "mom", "提醒吃药", once_at="2026-12-01 08:00", kind="call")
+        self.assertIn("没开", err)                                       # 总开关关着:不能建
+        voice_call.save_settings({"enabled": True})
+        t, err = schedule.add_task("吃药", "mom", "提醒吃药", once_at="2026-12-01 08:00", kind="call")
         self.assertIsNone(err); self.assertEqual(t["kind"], "call")
         t, err = schedule.add_task("吃药", "bob", "提醒吃药", once_at="2026-12-01 08:00", kind="call")
         self.assertIn("可拨打名单", err)
@@ -108,7 +119,7 @@ class ScheduledCall(unittest.TestCase):
         self.assertIsNotNone(schedule.add_task("吃药", "carol", "提醒吃药", **args)[1])   # 不能替别人要
 
     def test_nl_call_creates_call_task(self):
-        voice_call.save_settings({"allow": ["wxid_蜜蜜"]})
+        voice_call.save_settings({"allow": ["wxid_蜜蜜"], "enabled": True})
         parsed = {"action": "create", "title": "提醒吃药", "target": "我", "once_at": "2026-12-01 08:00",
                   "prompt": "提醒吃药", "call": True, "cron": "", "crons": []}
         with patch.object(schedule, "parse_nl", return_value=parsed), \

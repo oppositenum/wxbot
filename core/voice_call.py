@@ -669,6 +669,7 @@ class CallWindow:
 # ---------------- 设置 ----------------
 
 DEFAULTS = {
+    "enabled": False,            # 总开关:关着时不拨打、不自动接听、不能建定时电话(已建的到点只发文字)
     "allow": [],                 # 允许拨打 / 自动接听的联系人 [{"username","name"}]
     "auto_answer": False,        # 名单里的人打来自动接听
     "answer_delay": True,        # 接听前随机等 2~5 秒(像人去拿手机,别每次秒接)
@@ -697,7 +698,7 @@ def load_settings():
 
 def save_settings(patch):
     d = load_settings()
-    for k in ("auto_answer", "self_request", "fallback_text", "answer_delay"):
+    for k in ("enabled", "auto_answer", "self_request", "fallback_text", "answer_delay"):
         if k in patch:
             d[k] = bool(patch[k])
     if "max_minutes" in patch:
@@ -1048,7 +1049,9 @@ def hangup():
 
 
 def place_call(username, display="", purpose="", source="manual", on_done=None):
-    """后台拨一通电话,立刻返回通话 id。不在允许名单 / 正在通话 → CallError。"""
+    """后台拨一通电话,立刻返回通话 id。没开 / 不在允许名单 / 正在通话 → CallError。"""
+    if not load_settings().get("enabled"):
+        raise CallError("语音通话没开(控制台 → 语音通话 → 打开开关)")
     if not allowed(username):
         raise CallError("这个联系人不在「可拨打名单」里(控制台 → 语音通话 → 设置)")
     if not _lock.acquire(blocking=False):
@@ -1391,7 +1394,7 @@ def _click_text(png, box, words):
 def watch_once(known):
     """看一眼有没有来电;名单里的人打来就接听并开始对话(在新线程里)。返回是否处理了来电。"""
     s = load_settings()
-    if not s.get("auto_answer") or STATE.get("busy"):
+    if not s.get("enabled") or not s.get("auto_answer") or STATE.get("busy"):
         return False
     hit = _incoming_window(known)
     if not hit:
@@ -1467,10 +1470,12 @@ def start_watcher(interval=2.0):
         warmed = 0.0
         while True:
             try:
-                if load_settings().get("auto_answer") and not STATE.get("busy") and time.time() - warmed > 600:
+                on = load_settings()
+                on = on.get("enabled") and on.get("auto_answer")
+                if on and not STATE.get("busy") and time.time() - warmed > 600:
                     warmed = time.time()
                     threading.Thread(target=prewarm, daemon=True).start()
-                if load_settings().get("auto_answer") and not STATE.get("busy"):
+                if on and not STATE.get("busy"):
                     cur = set(wechat_windows())
                     known &= cur                       # 关掉的窗口从 known 里去掉
                     if not known:

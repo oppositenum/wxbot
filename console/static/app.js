@@ -49,6 +49,7 @@ function lightbox(src) {
 // ---------------- 账号状态 ----------------
 const STATE = {
   online:       {t: '在线', c: 'green', hint: '微信已登录，密钥齐全，一切正常'},
+  login_failed: {t: '登录失效', c: 'red', hint: '自动点「进入微信」没进去，已停止自动重试。可能是微信判了账号异常或需要手机确认：打开「扫码与桌面」看提示，按提示处理（必要时重新扫码）'},
   need_enter:   {t: '待进入', c: 'amber', pulse: true, hint: '微信停在「进入微信」页（容器或微信刚重启）。控制台会自动点，十几秒没好就手动点「进入微信」，不用扫码'},
   need_login:   {t: '待扫码', c: 'amber', hint: '微信在运行但没登录：打开「扫码与桌面」，用手机扫码（或点「进入微信」）'},
   keys_missing: {t: '缺密钥', c: 'amber', hint: '已登录但还读不了消息：点「刷新密钥」（约一分钟）'},
@@ -177,7 +178,7 @@ function pageHome(view) {
     const all = accounts.length && sel.size === accounts.length;
     view.innerHTML = `<div class="page">
       <div class="grid cols-4" style="margin-bottom:18px">
-        ${[['微信总数', accounts.length, ''], ['在线', n(['online']), 'var(--brand-d)'], ['需要处理', n(['need_enter', 'need_login', 'keys_missing', 'wechat_down', 'missing', 'error']), '#a5700c'], ['已停止', n(['stopped']), 'var(--text-3)']]
+        ${[['微信总数', accounts.length, ''], ['在线', n(['online']), 'var(--brand-d)'], ['需要处理', n(['login_failed', 'need_enter', 'need_login', 'keys_missing', 'wechat_down', 'missing', 'error']), '#a5700c'], ['已停止', n(['stopped']), 'var(--text-3)']]
           .map(([l, v, c]) => `<div class="card stat"><div class="n" style="color:${c || 'inherit'}">${v}</div><div class="l">${l}</div></div>`).join('')}
       </div>
       ${accounts.length ? `<div class="card bulk-bar">
@@ -227,6 +228,7 @@ function cardHtml(s, checked = false) {
   if (s.state === 'stopped') act = `<button class="btn sm primary" data-op="start" data-id="${s.id}">启动</button>`;
   else if (s.state === 'need_login') act = `<a class="btn sm primary" href="#/a/${s.id}/desktop">去扫码</a>`;
   else if (s.state === 'need_enter') act = `<button class="btn sm primary" data-op="enter_wechat" data-id="${s.id}">进入微信</button>`;
+  else if (s.state === 'login_failed') act = `<a class="btn sm danger" href="#/a/${s.id}/desktop">去看看</a>`;
   else if (s.state === 'wechat_down') act = `<button class="btn sm primary" data-op="restart_wechat" data-id="${s.id}">重启微信</button>`;
   else if (s.state === 'keys_missing') act = `<a class="btn sm primary" href="#/a/${s.id}">刷新密钥</a>`;
   const power = s.state === 'missing' ? '' : isUp(s)
@@ -365,6 +367,7 @@ function stateActions(s) {
   if (s.state === 'stopped') return `<button class="btn primary" data-op="start">启动</button>`;
   if (s.state === 'need_login') return `<a class="btn primary" href="#/a/${s.id}/desktop">去扫码</a><button class="btn" data-op="enter_wechat">进入微信</button>`;
   if (s.state === 'need_enter') return `<button class="btn primary" data-op="enter_wechat">进入微信</button><a class="btn" href="#/a/${s.id}/desktop">看桌面</a>`;
+  if (s.state === 'login_failed') return `<a class="btn primary" href="#/a/${s.id}/desktop">打开桌面处理</a><button class="btn" data-op="enter_wechat">再试一次进入微信</button>`;
   if (s.state === 'wechat_down') return `<button class="btn primary" data-op="restart_wechat">重启微信</button>`;
   return `<a class="btn" href="#/a/${s.id}/chats">打开消息</a><a class="btn" href="#/a/${s.id}/desktop">桌面</a>`;
 }

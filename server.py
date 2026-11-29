@@ -1248,7 +1248,7 @@ def api_voicecall_settings_get():
 def api_voicecall_settings_set():
     from core import voice_call
     d = request.get_json(force=True, silent=True) or {}
-    d = {k: v for k, v in d.items() if k in ("allow", "auto_answer", "self_request", "max_minutes",
+    d = {k: v for k, v in d.items() if k in ("enabled", "allow", "auto_answer", "self_request", "max_minutes",
                                              "fallback_text", "precall_text", "answer_delay", "answer_quiet")}
     try:
         s = voice_call.save_settings(d)

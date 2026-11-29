@@ -62,14 +62,18 @@
       view.innerHTML = `<div class="page stack vc-page">
         <div class="callout amber"><div>AI 用你给对方配的<b>阿里云复刻音色</b>实时通话：你说完到它开口大约 3～4 秒。
           自动打电话比发消息更容易被微信风控，<b>只打给名单里的熟人</b>，别频繁打。</div></div>
+        <div class="card"><div class="card-body"><div class="setting" style="border:0;padding:0">
+          <div class="grow"><div class="t" style="font-size:16px">开启语音通话</div>
+            <div class="d">${cfg.enabled ? '已开启：可以拨打、按设置自动接听、在聊天里设定时电话。' : '已关闭：不会拨打、不会自动接听，也不能新建定时电话（已建的到点只发文字提醒）。'}</div></div>
+          <label class="switch"><input type="checkbox" id="vcOn" ${cfg.enabled ? 'checked' : ''}><span></span></label></div></div></div>
         <div class="card"><div class="card-body" id="vcLive">${liveHtml()}</div></div>
 
         <div class="grid cols-2">
           <div class="card"><div class="card-head"><h2>打一个</h2></div><div class="card-body stack">
             <div class="field"><label>打给谁</label><select class="input" id="vcWho">${list.map((x) => `<option value="${esc(x.username)}">${esc(x.name || x.username)}</option>`).join('')}</select></div>
             <div class="field"><label>打电话的事由（可不填，不填就是想你了随便聊）</label><input class="input" id="vcWhy" maxlength="200" placeholder="例如：提醒吃药、提醒明天带伞"></div>
-            <div class="row"><button class="btn primary" id="vcCall" ${st.busy ? 'disabled' : ''}>📞 拨打</button>
-              <span class="small faint">准备开场白要十几秒，然后才响铃</span></div>
+            <div class="row"><button class="btn primary" id="vcCall" ${st.busy || !cfg.enabled ? 'disabled' : ''}>📞 拨打</button>
+              <span class="small faint">${cfg.enabled ? '准备开场白要十几秒，然后才响铃' : '先在上面打开语音通话'}</span></div>
           </div></div>
 
           <div class="card"><div class="card-head"><h2>定时电话</h2><span class="badge">${tasks.length} 个</span></div><div class="card-body stack">
@@ -130,6 +134,13 @@
 
     function bind() {
       bindLive();
+      $('#vcOn').onchange = async (e) => {
+        const on = e.target.checked;
+        if (on && !await modal({title: '开启语音通话？', ok: '开启',
+          body: '<p class="muted small">开启后 AI 可以用微信语音给名单里的人打电话、自动接听名单里的人打来的电话。自动打电话比发消息更容易被微信风控，只打给熟人，别频繁打。</p>'})) { e.target.checked = false; return; }
+        try { cfg = await A(id, '/api/voicecall/settings', {method: 'POST', json: {enabled: on}}); toast(on ? '语音通话已开启' : '语音通话已关闭'); draw(); }
+        catch (err) { e.target.checked = !on; toast(err.message, 'err'); }
+      };
       $('#vcCall').onclick = (e) => busy(e.currentTarget, async () => {
         const sel = $('#vcWho');
         await A(id, '/api/voicecall/start', {method: 'POST', json: {chat: sel.value, name: sel.selectedOptions[0].textContent, purpose: $('#vcWhy').value.trim()}});

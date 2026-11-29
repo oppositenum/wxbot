@@ -213,7 +213,31 @@ class ConsoleTest(unittest.IsolatedAsyncioTestCase):
         st["/api/direct/status"]["logged_in"] = False
         await self.c.account_status(acct, fresh=True)
         await real_sleep(0.05)
-        self.assertEqual(len(execs), 1)                                    # 10 分钟内不再自动点
+        self.assertEqual(len(execs), 2)                                    # 恢复在线过:新一次掉线可以再试一轮
+
+    async def test_auto_enter_stops_after_a_failed_round(self):
+        st = {"/api/status": {"wechat_running": True, "logged_in": True, "keys_ready": True},
+              "/api/me": {}, "/api/bot": {}, "/api/send_mode": {},
+              "/api/direct/status": {"attached": True, "logged_in": False}}
+
+        class B:
+            async def json(self, path):
+                return st[path]
+        execs = []
+
+        async def fake_exec(name, cmd):
+            execs.append(name)                                             # 点了也进不去(账号异常)
+        self.fd.exec = fake_exec
+        self.c.backend = lambda acct: B()
+        self.c.asyncio.sleep, real_sleep = (lambda *_: real_sleep(0)), self.c.asyncio.sleep
+        self.addCleanup(setattr, self.c.asyncio, "sleep", real_sleep)
+        acct = {"id": "w9", "label": "", "container": "wxbot-second"}
+        await self.c.account_status(acct, fresh=True)
+        await real_sleep(0.05)
+        self.assertEqual(len(execs), 3)                                    # 一轮最多 3 次
+        self.assertEqual((await self.c.account_status(acct, fresh=True))["state"], "login_failed")
+        await real_sleep(0.05)
+        self.assertEqual(len(execs), 3)                                    # 不再自动点
 
     async def test_create_and_delete(self):
         cl = await self.client()

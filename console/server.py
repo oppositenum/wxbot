@@ -441,17 +441,43 @@ def backend(acct):
 
 # ---------------- 状态 ----------------
 
-# 自动点「进入微信」:同一个号 10 分钟内最多自动处理一轮(每轮最多点 3 次),点不进去就交给人(可能要手机确认/重新扫码)
-AUTO_ENTER_GAP = 600
+# 自动点「进入微信」:每次掉到「待进入」只自动试一轮(最多点 3 次)。
+# 这一轮没进去就停手,直到恢复在线或人手动操作(启动/重启/点进入微信)——
+# 2026-11-29 主号被微信判「账号状态异常,本次登录已失效」,旧逻辑每 10 分钟又点一轮,整夜反复发起登录,只会更糟。
 _auto_enter_at = {}
+_FAILED_FILE = DATA / "auto_enter_failed.json"      # 存盘:控制台重启后也不对异常账号再点一轮
+
+
+def _load_failed():
+    try:
+        return set(json.loads(_FAILED_FILE.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return set()
+
+
+def _save_failed():
+    try:
+        _FAILED_FILE.write_text(json.dumps(sorted(_auto_enter_failed)), encoding="utf-8")
+    except OSError:
+        pass
+
+
+_auto_enter_failed = _load_failed()
 
 
 def _schedule_auto_enter(acct):
-    now = time.time()
-    if now - _auto_enter_at.get(acct["id"], 0) < AUTO_ENTER_GAP:
+    if acct["id"] in _auto_enter_at or acct["id"] in _auto_enter_failed:
         return
-    _auto_enter_at[acct["id"]] = now
+    _auto_enter_at[acct["id"]] = time.time()
     asyncio.ensure_future(_auto_enter(acct))
+
+
+def _reset_auto_enter(acct_id):
+    """恢复在线、或人手动操作之后,下次掉线可以再自动试一轮。"""
+    _auto_enter_at.pop(acct_id, None)
+    if acct_id in _auto_enter_failed:
+        _auto_enter_failed.discard(acct_id)
+        _save_failed()
 
 
 async def _auto_enter(acct, tries=3):
@@ -472,7 +498,10 @@ async def _auto_enter(acct, tries=3):
                 print(f"[console] {acct['container']} 已自动进入微信", flush=True)
                 _status_cache.pop(acct["id"], None)
                 return
-    print(f"[console] {acct['container']} 自动点了 {tries} 次「进入微信」还没登录,需要人工看看", flush=True)
+    _auto_enter_failed.add(acct["id"])
+    _save_failed()
+    _status_cache.pop(acct["id"], None)
+    print(f"[console] {acct['container']} 自动点了 {tries} 次「进入微信」还没登录,不再自动点,需要人工看看", flush=True)
 
 _status_cache = {}
 
@@ -530,7 +559,12 @@ async def account_status(acct, fresh=False):
         # 但直发 agent 看得到微信进程里其实没登录。
         if st["state"] in ("online", "keys_missing") and ds.get("attached") and ds.get("logged_in") is False:
             st["state"] = "need_enter"
-            _schedule_auto_enter(acct)
+            if acct["id"] in _auto_enter_failed:
+                st["state"] = "login_failed"          # 自动进入没成功:可能账号异常/要手机确认,等人处理
+            else:
+                _schedule_auto_enter(acct)
+        elif ds.get("logged_in"):
+            _reset_auto_enter(acct["id"])
     if bot:
         st["bot_running"] = bool(bot.get("running"))
     if mode:
@@ -640,8 +674,8 @@ async def api_action(request):
     except DockerError as e:
         return web.json_response({"ok": False, "error": e.message}, status=500)
     _status_cache.pop(acct["id"], None)
-    if op in ("start", "restart", "restart_wechat"):
-        _auto_enter_at.pop(acct["id"], None)          # 刚启动:微信起来后状态检查会自动点「进入微信」
+    if op in ("start", "restart", "restart_wechat", "enter_wechat"):
+        _reset_auto_enter(acct["id"])                 # 人手动操作过:微信起来后可以再自动试一轮
     return web.json_response({"ok": True})
 
 

@@ -623,6 +623,8 @@ def add_task(title, target, prompt, cron=None, once_at=None, mention=None,
     if kind == "call":
         from core import voice_call
         vs = voice_call.load_settings()
+        if not vs.get("enabled"):
+            return None, "语音通话功能没开，不能定时打电话（控制台 → 语音通话 → 打开开关）"
         if is_group:
             return None, "电话只能打给个人，不能打给群"
         own = bool(self_request and creator_wxid and creator_wxid == uname and vs.get("self_request"))

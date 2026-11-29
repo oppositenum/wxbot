@@ -623,6 +623,22 @@ async function pageChats(view, id) {
   document.addEventListener('mousedown', atOutside);
   onLeave(() => document.removeEventListener('mousedown', atOutside));
 
+  // 文字里的 <a href="http…">文字</a>(微信团队的客服回复常有)显示成可点的链接;其余照常转义
+  const linkify = (text) => esc(text || '').replace(/&lt;a\s+href=&quot;(https?:\/\/.+?)&quot;\s*&gt;(.*?)&lt;\/a&gt;/gi,
+    (_, u, t) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${t || u}</a>`);
+  const safeUrl = (u) => /^https?:\/\//i.test(u || '') ? esc(u) : '';
+  function cardHtml(a) {
+    // 公众号图文 / 链接卡片 / 微信团队的安全提醒
+    const arts = (a.articles || []).filter((x) => x.title);
+    if (arts.length > 1) {
+      return `<div class="msg-card">${arts.map((x) => `<div class="mc-row">${safeUrl(x.url)
+        ? `<a href="${safeUrl(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a>` : esc(x.title)}${x.digest && !x.digest.includes(x.title) ? `<div class="mc-des">${esc(x.digest)}</div>` : ''}</div>`).join('')}</div>`;
+    }
+    const u = safeUrl(a.url);
+    return `<div class="msg-card"><div class="mc-title">${esc(a.title || '链接')}</div>
+      ${a.des ? `<div class="mc-des">${esc(a.des)}</div>` : ''}
+      ${u ? `<a class="mc-link" href="${u}" target="_blank" rel="noopener noreferrer">详情 ↗</a>` : ''}</div>`;
+  }
   function renderMsg(m) {
     if (m.type === 10000) return `<div class="sys">${esc(m.content)}</div>`;
     let body;
@@ -630,7 +646,8 @@ async function pageChats(view, id) {
     else if (m.type === 34) body = `<audio controls preload="none" src="${P(`/api/msgvoice?chat=${encodeURIComponent(cur.username)}&id=${m.local_id}`)}" style="height:32px;max-width:220px"></audio><div class="faint small">${esc(m.content)}</div>`;
     else if (m.type === 50) body = `<span class="call-rec">📞 ${esc(String(m.content || '[通话]').replace(/^\[(语音通话|通话)\]\s*/, '') || '通话')}</span>`;
     else if (m.type === 43) body = `<img src="${P(`/api/msgvideothumb?chat=${encodeURIComponent(cur.username)}&id=${m.local_id}`)}" onerror="this.outerHTML='[视频]'"><div class="faint small">视频</div>`;
-    else body = esc(m.content || `[${m.type_name || m.type}]`);
+    else if (m.article && !m.refer) body = cardHtml(m.article);
+    else body = linkify(m.content || `[${m.type_name || m.type}]`);
     if (m.refer) body += `<div class="refer">${esc((m.refer.displayname ? m.refer.displayname + '：' : '') + (m.refer.content || ''))}</div>`;
     const who = cur.is_group && !m.is_self ? `<div class="who">${esc(m.sender_name || m.sender)}</div>` : '';
     const canQuote = (acct(id).direct || {}).quote && m.local_id && m.type !== 10000;

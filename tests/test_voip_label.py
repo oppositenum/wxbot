@@ -18,3 +18,16 @@ class VoipLabel(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TeamCard(unittest.TestCase):
+    def test_security_notice_card_gets_body_from_digest(self):
+        xml = ('<msg><appmsg appid="" sdkver="0"><title><![CDATA[微信安全提醒]]></title><des><![CDATA[]]></des>'
+               '<type>5</type><url><![CDATA[]]></url><mmreader><category type="0" count="1"><name>微信团队</name>'
+               '<item><title><![CDATA[微信安全提醒]]></title><url><![CDATA[https://weixin110.qq.com/x]]></url>'
+               '<digest><![CDATA[该微信号因异常的使用行为…]]></digest></item></category></mmreader></appmsg></msg>')
+        a = messages._parse_appmsg(xml)
+        self.assertEqual(a["title"], "微信安全提醒")
+        self.assertEqual(a["des"], "该微信号因异常的使用行为…")
+        self.assertEqual(a["url"], "https://weixin110.qq.com/x")
+        self.assertEqual(a["articles"][0]["digest"], "该微信号因异常的使用行为…")

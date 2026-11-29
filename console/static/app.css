@@ -292,3 +292,10 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; min-height:
 .hz-more > summary { cursor: pointer; color: var(--text-2); font-weight: 500; }
 .hz-night .input { width: 64px; }
 .hz-night span { white-space: nowrap; }
+
+.msg-card { max-width: 360px; display: flex; flex-direction: column; gap: 6px; }
+.msg-card .mc-title { font-weight: 600; }
+.msg-card .mc-des { white-space: pre-wrap; color: var(--text-2); font-size: 13px; line-height: 1.55; }
+.msg-card .mc-link { align-self: flex-start; font-size: 13px; border-top: 1px solid var(--line-2); padding-top: 6px; width: 100%; }
+.msg-card .mc-row + .mc-row { border-top: 1px solid var(--line-2); padding-top: 6px; }
+.bubble a { color: var(--blue, #2563eb); word-break: break-all; }

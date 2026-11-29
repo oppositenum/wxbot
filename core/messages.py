@@ -301,11 +301,15 @@ def _parse_appmsg(content):
             if identity in seen_articles:
                 continue
             seen_articles.add(identity)
-            articles.append({"title": t, "url": u})
+            articles.append({"title": t, "url": u, "digest": (it.findtext("digest") or "").strip()})
     if not (title or des or articles):
         return None
     if articles and not title:
         title, url = articles[0]['title'], articles[0]['url']
+    if not des and articles:                       # 微信团队「安全提醒」这类卡片:正文在文章摘要里
+        des = articles[0].get("digest") or ""
+    if not url and articles:
+        url = articles[0]["url"]
     return {"title": title, "des": des, "url": url, "articles": articles}
 
 

@@ -76,7 +76,7 @@ class DirectSendAdapter:
             return ledger.view(row)
 
         # 账本还没 claim 之前先确认直发可用;不可用就整单交给界面(同一 job_id)。
-        st = direct_send.status()
+        st = direct_send.status(attach=True)
         if not (st.get('attached') and st.get('logged_in')):
             if self._use_fallback():
                 _log(f"[发送方式] 直发不可用({st.get('error') or '未登录'}),本条改走界面自动化")

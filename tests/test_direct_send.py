@@ -171,9 +171,31 @@ class DirectSendTest(unittest.TestCase):
 
     def test_wechat_not_running(self):
         self.dev.pid = None
-        st = ds.status()
+        st = ds.status(attach=True)
         self.assertFalse(st["attached"])
         self.assertEqual(st["code"], "not_running")
+
+    def test_ui_mode_status_never_injects_and_removes_agent(self):
+        # 2026-11-29:控制台每几秒查一次状态,以前每次都把 Frida 挂进微信,界面发送模式下也一样
+        with patch("core.send_mode.mode", return_value="ui"):
+            st = ds.status()
+            self.assertFalse(st["attached"])
+            self.assertEqual(self.dev.attached, 0)                   # 没注入
+            ds.send("wxid_a", "手动直发测试")                          # 「直发测试」手动发:临时注入
+            self.assertEqual(self.dev.attached, 1)
+            self.assertIsNotNone(ds._state["session"])
+            ds.status()                                               # 下一次状态检查就撤掉
+            self.assertIsNone(ds._state["session"])
+        with patch("core.send_mode.mode", return_value="direct"):
+            self.assertTrue(ds.status()["attached"])                  # 直发模式照常连
+
+    def test_switching_to_ui_detaches(self):
+        from core import send_mode
+        ds.status(attach=True)
+        self.assertIsNotNone(ds._state["session"])
+        with patch.object(send_mode, "_path", return_value=os.path.join(self.tmp.name, "send_mode.json")):
+            send_mode.set(mode="ui")
+        self.assertIsNone(ds._state["session"])
 
 
 class DirectSendRoutesTest(unittest.TestCase):

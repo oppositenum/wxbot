@@ -53,6 +53,12 @@ def set(mode=None, fallback=None, group_quote=None, **flags):  # noqa: A001 - �
             if mode not in MODES:
                 raise ValueError("mode 只能是 ui 或 direct")
             cur["mode"] = mode
+            if mode == "ui":
+                try:                                 # 切回界面发送:马上把注入的直发 agent 撤掉
+                    from core import direct_send
+                    direct_send.detach()
+                except Exception:  # noqa: BLE001
+                    pass
         flags.update(fallback=fallback, group_quote=group_quote)
         for k, v in flags.items():
             if k not in FLAGS:

@@ -146,11 +146,31 @@ def _ensure_script():
     return script
 
 
-def status():
+def detach():
+    """把注入到微信里的 agent 撤掉(界面发送模式下不该留着:2026-11-29 两个号先后被判「外挂」)。"""
+    with _lock:
+        was = _state.get("session") is not None
+        _drop()
+        return was
+
+
+def status(attach=None):
+    """直发状态。attach=None 时只在发送方式是「直发」才附加到微信;界面发送模式下不附加,
+    并把之前挂着的 agent 撤掉——以前控制台每几秒查一次状态,等于一直把 Frida 注入在微信里。"""
+    if attach is None:
+        from core import send_mode
+        attach = send_mode.mode() == "direct"
     with _lock:
         out = {"frida": _import_frida() is not None}
         sha, ver = binary_version()
         out.update(sha256=sha, version=ver, supported=bool(ver))
+        if not attach:
+            if _state.get("session") is not None:
+                _drop()
+                print("[直发] 界面发送模式:已从微信撤出直发 agent", flush=True)
+            out.update(attached=False, logged_in=None, code="not_attached",
+                       error="界面发送模式下不连接微信进程(不注入)")
+            return out
         try:
             script = _ensure_script()
             out.update(script.exports_sync.ready())

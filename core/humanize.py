@@ -7,6 +7,7 @@ per-chat / 账号节奏状态用进程内 dict(重启即清,无持久化)。
 
 import os
 import random
+import threading
 import time
 
 try:
@@ -33,6 +34,11 @@ DEFAULTS = {
     "battle_gap_min": 0.0,
     "battle_gap_max": 0.0,
     "battle_hourly_cap": 0,
+    # 自动发送的间隔(防风控,默认开):发给另一个人和上一条至少隔 pace_other 秒,同一个人连发隔 pace_same 秒
+    "pace_other_min": 20.0,
+    "pace_other_max": 45.0,
+    "pace_same_min": 2.0,
+    "pace_same_max": 5.0,
 }
 
 # 允许 rules 覆盖的运行时配置(load 时刷新)
@@ -179,9 +185,39 @@ def send_mark(now=None):
     _prune_sends(wall).append(wall)
 
 
+_pace_lock = threading.Lock()
+_pace_last = {"t": None, "chat": None}
+_pacing = {"on": False}        # 后台服务启动时打开(server.main / bot 主程序);单测里默认关,免得真睡
+
+
+def enable_pacing(on=True):
+    _pacing["on"] = bool(on)
+
+
+def pace(chat, sleep=time.sleep, now=time.monotonic, rnd=random.uniform):
+    """每条自动发送前调用:和上一条拉开随机间隔,同一时刻不连着发给好几个人。
+    全账号串行(持锁等待),返回等了多少秒。2026-11-29 主号被判「外挂」前,09:00 11 秒内发给了 5 个人。"""
+    if not _pacing["on"]:
+        return 0.0
+    with _pace_lock:
+        waited = 0.0
+        last = _pace_last["t"]
+        if last is not None:
+            same = chat and chat == _pace_last["chat"]
+            lo, hi = ((_cfg["pace_same_min"], _cfg["pace_same_max"]) if same
+                      else (_cfg["pace_other_min"], _cfg["pace_other_max"]))
+            gap = rnd(lo, max(lo, hi)) if hi > 0 else 0.0
+            waited = max(0.0, last + gap - now())
+            if waited > 0:
+                sleep(waited)
+        _pace_last.update(t=now(), chat=chat)
+        return waited
+
+
 def _reset_for_test():
     """单测隔离:清空 per-chat 状态并恢复默认参数。"""
     global _cfg, _send_last
+    _pace_last.update(t=None, chat=None)
     _cfg = dict(DEFAULTS)
     _battle_last.clear()
     _battle_hits.clear()

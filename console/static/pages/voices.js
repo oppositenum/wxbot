@@ -440,7 +440,7 @@
     // ---------- 全局 ----------
     let g = null;
     function drawGlobal() {
-      g = {enabled: !!vr.enabled, mode: vr.mode, chance: vr.chance, voice: vr.voice || '', max_chars: vr.max_chars};
+      g = {enabled: !!vr.enabled, mode: vr.mode, chance: vr.chance, voice: vr.voice || '', max_chars: vr.max_chars, rate: vr.rate == null ? 0.5 : vr.rate};
       const st = !vr.enabled ? '<span class="badge">已关闭</span>' : vr.mode === 'off' ? '<span class="badge">不发语音</span>' : `<span class="badge green">已开启 · ${esc(MODES[vr.mode][0])}</span>`;
       $('#vrGlobal').innerHTML = `<div class="card-head"><h2>全局设置</h2>${st}</div>
         <div class="card-body">
@@ -454,6 +454,9 @@
             <div class="field"><label>最长字数（5～300）</label><input class="input" type="number" id="gMax" min="5" max="300" value="${esc(g.max_chars)}"></div>
             <div class="field"><label>音色</label><select class="input" id="gVoice">${voiceOpts(g.voice, `跟随默认音色（${defLabel()}）`)}</select></div>
           </div></div>
+          <div class="setting" style="display:block"><div class="field"><label>语音条触发比例（防风控）<span class="vc-val" id="gRateT"></span></label>
+            <input type="range" id="gRate" min="0" max="100" step="5" value="${Math.round(g.rate * 100)}">
+            <div class="small muted" style="margin-top:4px">本来要发语音时，只有这个比例真发语音条，其余改发文字；对方点名要语音不打折。语音条发太多容易被微信判异常，建议 50% 以下。</div></div></div>
           <div class="row" style="padding-top:12px;border-top:1px solid var(--line-2)"><button class="btn primary" id="gSave">保存全局设置</button>
             <button class="btn ghost" id="gTry">▶ 试听这个音色</button><span class="small faint" id="gDirty"></span></div>
         </div>`;
@@ -462,9 +465,10 @@
         $('#gModeD').textContent = MODES[g.mode] ? MODES[g.mode][1] : '';
         $('#gChanceF').style.opacity = g.mode === 'auto' ? 1 : .45;
         $('#gChanceT').textContent = $('#gChance').value + '%';
+        $('#gRateT').textContent = $('#gRate').value + '%';
       };
       const dirty = () => {
-        const same = g.enabled === !!vr.enabled && g.mode === vr.mode && Math.abs(g.chance - vr.chance) < 1e-6 && g.voice === (vr.voice || '') && +g.max_chars === +vr.max_chars;
+        const same = g.enabled === !!vr.enabled && g.mode === vr.mode && Math.abs(g.chance - vr.chance) < 1e-6 && g.voice === (vr.voice || '') && +g.max_chars === +vr.max_chars && Math.abs(g.rate - (vr.rate == null ? 0.5 : vr.rate)) < 1e-6;
         $('#gDirty').textContent = same ? '' : '有改动，记得保存';
       };
       mode();
@@ -472,12 +476,13 @@
       $$('#gMode button').forEach((b) => b.onclick = () => { g.mode = b.dataset.m; mode(); dirty(); });
       $('#gChance').oninput = (e) => { g.chance = +e.target.value / 100; mode(); dirty(); };
       $('#gMax').oninput = (e) => { g.max_chars = e.target.value; dirty(); };
+      $('#gRate').oninput = (e) => { g.rate = +e.target.value / 100; mode(); dirty(); };
       $('#gVoice').onchange = (e) => { g.voice = e.target.value; dirty(); };
       $('#gTry').onclick = (e) => tryVoice(e.currentTarget, g.voice || tts.default);
       $('#gSave').onclick = (e) => busy(e.currentTarget, async () => {
         const n = parseInt(g.max_chars, 10);
         if (!(n >= 5 && n <= 300)) throw new Error('最长字数要在 5～300 之间');
-        vr = await A(id, '/api/voice_reply', {method: 'POST', json: {global: {enabled: g.enabled, mode: g.mode, chance: g.chance, voice: g.voice, max_chars: n}}});
+        vr = await A(id, '/api/voice_reply', {method: 'POST', json: {global: {enabled: g.enabled, mode: g.mode, chance: g.chance, voice: g.voice, max_chars: n, rate: g.rate}}});
         drawGlobal(); drawChats(); toast('已保存', 'ok');
       });
     }

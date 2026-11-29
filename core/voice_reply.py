@@ -26,7 +26,8 @@ import config
 
 MARK = "[[VOICE]]"
 MODES = ("off", "request", "auto", "always")
-DEFAULTS = {"enabled": False, "mode": "auto", "chance": 0.5, "voice": "", "max_chars": 60}
+DEFAULTS = {"enabled": False, "mode": "auto", "chance": 0.5, "voice": "", "max_chars": 60,
+            "rate": 0.5}   # rate:防风控,本来要发语音时只有这个比例真发语音条,其余改发文字(对方点名要语音不打折)
 
 ASK_RE = re.compile(
     r"(发|来|回)(一?[条个段])?语音|语音(回|说|发|聊)|用语音|说给我听|念给我听|读给我听|唱给我听|"
@@ -78,6 +79,11 @@ def _clean(fields):
         if not 0 <= c <= 1:
             raise ValueError("chance 要在 0~1 之间")
         out["chance"] = c
+    if "rate" in fields:
+        r = float(fields["rate"])
+        if not 0 <= r <= 1:
+            raise ValueError("rate 要在 0~1 之间")
+        out["rate"] = r
     if "voice" in fields:
         v = str(fields["voice"] or "")
         if v:
@@ -221,10 +227,14 @@ def decide(chat, inbound, reply, rnd=random.random):
     if len(words) > c["max_chars"]:
         return False, "too_long"
     if c["mode"] == "always":
-        return True, "always"
-    if c["mode"] == "auto" and MARK in (reply or ""):
-        return (rnd() < c["chance"]), "model_marked"
-    return False, "not_chosen"
+        ok, why = True, "always"
+    elif c["mode"] == "auto" and MARK in (reply or ""):
+        ok, why = (rnd() < c["chance"]), "model_marked"
+    else:
+        return False, "not_chosen"
+    if ok and rnd() >= c.get("rate", 1.0):
+        return False, "rate_skip"          # 语音条触发比例:这次改发文字
+    return ok, why
 
 
 def voice_for(chat):

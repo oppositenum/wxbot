@@ -164,6 +164,10 @@ def _receipt_matches(receipt, token, chat, jid):
 
 
 def _send(display, chat, kind, payload, *, job_id=None, session=None, proactive_ticket=None):
+    from core import humanize
+    waited = humanize.pace(chat)              # 所有自动发送都经过这里:和上一条拉开间隔
+    if waited > 1:
+        print(f"[发送] 间隔 {waited:.0f} 秒后发给 {display or chat}", flush=True)
     adapter = current_adapter()
     if isinstance(adapter, (LegacySearchAdapter, DirectSendAdapter)):
         return adapter.submit(display, chat, kind, payload, job_id=job_id, session=session,

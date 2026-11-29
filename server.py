@@ -2282,6 +2282,8 @@ def index():
 
 def main():
     config.ensure_dirs()
+    from core import humanize
+    humanize.enable_pacing(True)          # 自动发送之间拉开间隔(防风控)
     from core import moments
     moments.start_loop()
     from core import sender

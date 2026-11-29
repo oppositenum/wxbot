@@ -1206,6 +1206,66 @@ def api_webhooks_deliveries(hook_id):
     return jsonify({"ok": True, "deliveries": webhook.deliveries(hook_id)})
 
 
+# ---------------- 防风控 / 拟人化节奏(bot_rules.json 的 humanize 段) ----------------
+# 每项:(最小, 最大, 说明)。没列在这里的 humanize 参数代码里没用到,不开放。
+HUMANIZE_FIELDS = {
+    "pace_other_min": (0, 600, "换人发送最短间隔(秒)"), "pace_other_max": (0, 600, "换人发送最长间隔(秒)"),
+    "pace_same_min": (0, 120, "同一人连发最短间隔(秒)"), "pace_same_max": (0, 120, "同一人连发最长间隔(秒)"),
+    "per_char": (0, 2, "每字打字秒数"), "base": (0, 60, "打字基础秒数"), "min": (0, 60, "打字最短秒数"),
+    "cap": (0, 120, "打字最长秒数"), "jitter": (0, 1, "打字时间随机浮动比例"),
+    "night_start": (0, 23, "深夜开始(点)"), "night_end": (0, 23, "深夜结束(点)"), "night_factor": (0.5, 5, "深夜打字变慢倍数"),
+    "settle_min": (0.5, 3, "等对方说完的时间最小倍数"), "settle_max": (0.5, 3, "等对方说完的时间最大倍数"),
+    "battle_gap_min": (0, 120, "战斗回击最短间隔(秒)"), "battle_gap_max": (0, 120, "战斗回击最长间隔(秒)"),
+    "battle_hourly_cap": (0, 1000, "战斗每小时回击软上限(0=不限)"),
+}
+_HUMANIZE_PAIRS = (("pace_other_min", "pace_other_max"), ("pace_same_min", "pace_same_max"), ("min", "cap"),
+                   ("settle_min", "settle_max"), ("battle_gap_min", "battle_gap_max"))
+
+
+def _humanize_values(rules):
+    from core import humanize
+    over = rules.get("humanize") or {}
+    return {k: over.get(k, humanize.DEFAULTS[k]) for k in HUMANIZE_FIELDS}
+
+
+@app.get("/api/bot/humanize")
+def api_humanize_get():
+    from core import humanize
+    rules = botmod.load_rules()
+    return jsonify({"ok": True, "values": _humanize_values(rules),
+                    "defaults": {k: humanize.DEFAULTS[k] for k in HUMANIZE_FIELDS}})
+
+
+@app.post("/api/bot/humanize")
+@_rules_locked
+def api_humanize_set():
+    """{values:{…}} 改;{reset:true} 恢复默认。只存和默认不同的项,机器人下一轮就生效。"""
+    from core import humanize
+    body = request.get_json(force=True, silent=True) or {}
+    rules = botmod.load_rules()
+    cur = _humanize_values(rules)
+    if body.get("reset"):
+        cur = {k: humanize.DEFAULTS[k] for k in HUMANIZE_FIELDS}
+    for k, v in (body.get("values") or {}).items():
+        if k not in HUMANIZE_FIELDS:
+            continue
+        lo, hi, label = HUMANIZE_FIELDS[k]
+        try:
+            v = float(v)
+        except (TypeError, ValueError):
+            return jsonify({"ok": False, "error": f"{label}要填数字"}), 400
+        if not lo <= v <= hi:
+            return jsonify({"ok": False, "error": f"{label}要在 {lo}~{hi} 之间"}), 400
+        cur[k] = int(v) if k in ("night_start", "night_end", "battle_hourly_cap") else v
+    for a, b in _HUMANIZE_PAIRS:
+        if cur[a] > cur[b] and cur[b] > 0:
+            return jsonify({"ok": False, "error": f"{HUMANIZE_FIELDS[a][2]}不能大于{HUMANIZE_FIELDS[b][2]}"}), 400
+    rules["humanize"] = {k: v for k, v in cur.items() if v != humanize.DEFAULTS[k]}
+    botmod.save_rules(rules)
+    humanize.configure(rules)          # 发送间隔立刻生效(机器人每轮也会重新读)
+    return jsonify({"ok": True, "values": _humanize_values(rules)})
+
+
 # ---------------- AI 语音通话(实验) ----------------
 @app.get("/api/voicecall/status")
 def api_voicecall_status():

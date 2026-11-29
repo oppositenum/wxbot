@@ -417,6 +417,71 @@ async function pageSend(view, id) {
       <dl class="kv"><dt>微信版本</dt><dd>${esc(ds.version || '未适配')}</dd><dt>连接</dt><dd>${ds.attached ? '已连接' : '未连接'}${ds.logged_in ? ' · 已登录' : ''}</dd></dl>
       <div class="chips" style="margin-top:12px">${['revoke:撤回', 'voice:语音条', 'quote:引用回复', 'at:@提醒'].map((x) => { const [k, l] = x.split(':'); return `<span class="badge ${ds[k] ? 'green' : ''}">${ds[k] ? '✓' : '–'} ${l}</span>`; }).join('')}</div>
       <div class="row" style="margin-top:14px"><a class="btn sm" href="#/a/${id}/direct">直发测试</a><a class="btn sm" href="#/a/${id}/voices">音色与复刻</a></div></div></div></div>`;
+  // ---------- 防风控与发送节奏 ----------
+  const paceBox = document.createElement('div');
+  paceBox.className = 'card'; paceBox.id = 'paceCard';
+  $('.page', view).insertBefore(paceBox, $('.page', view).children[1]);
+  const NUM = (k, label, step, unit, hint) => `<div class="field"><label>${label}</label>
+      <div class="row" style="gap:6px"><input class="input" type="number" step="${step}" data-h="${k}" style="max-width:120px"><span class="small muted">${unit}</span></div>
+      ${hint ? `<div class="small faint" style="margin-top:2px">${hint}</div>` : ''}</div>`;
+  const RANGE = (a, b, label, unit, hint) => `<div class="field"><label>${label}</label>
+      <div class="row" style="gap:6px"><input class="input" type="number" step="0.5" data-h="${a}" style="max-width:100px"><span class="muted">～</span>
+      <input class="input" type="number" step="0.5" data-h="${b}" style="max-width:100px"><span class="small muted">${unit}</span></div>
+      ${hint ? `<div class="small faint" style="margin-top:2px">${hint}</div>` : ''}</div>`;
+  let hz = null, vrate = 0.5;
+  async function loadPace() {
+    try {
+      const [h, vr] = await Promise.all([A(id, '/api/bot/humanize'), A(id, '/api/voice_reply').catch(() => ({}))]);
+      hz = h; vrate = vr.rate == null ? 0.5 : vr.rate; drawPace();
+    } catch (e) { paceBox.innerHTML = `<div class="card-body"><div class="callout red">读取防风控设置失败：${esc(e.message)}</div></div>`; }
+  }
+  function drawPace() {
+    paceBox.innerHTML = `<div class="card-head"><h2>防风控与发送节奏</h2><span class="faint small">机器人下一轮就生效</span></div>
+      <div class="card-body stack">
+        <div class="callout amber"><div>微信会把「同一时刻给很多人发消息」「大量合成语音条」当成机器行为。这里的限制对机器人回复、定时、推送、发送接口都生效；「直发测试」里手动发的不受限。</div></div>
+        <div class="grid cols-2">
+          ${RANGE('pace_other_min', 'pace_other_max', '发给另一个人：和上一条至少隔', '秒（随机）', '同一时刻不连着发给好几个人')}
+          ${RANGE('pace_same_min', 'pace_same_max', '同一个人连着发：间隔', '秒（随机）', '一条回复拆成几段时用')}
+        </div>
+        <div class="field"><label>语音条触发比例 <span class="vc-val" id="hzRateT"></span></label>
+          <input type="range" id="hzRate" min="0" max="100" step="5" value="${Math.round(vrate * 100)}">
+          <div class="small faint">本来要发语音时，只有这个比例真发语音条，其余改发文字；对方点名要语音不打折。和「语音回复」页是同一个设置。</div></div>
+        <details class="hz-more"><summary>拟人化（默认关，按需打开）</summary><div class="stack" style="margin-top:12px">
+          <div class="small muted">打字延迟：回复前按字数等一会儿再发，像真人在打字。「最长」填 0 = 关闭。</div>
+          <div class="grid cols-3">
+            ${NUM('per_char', '每个字', '0.05', '秒')}
+            ${NUM('base', '基础', '0.5', '秒')}
+            ${NUM('jitter', '随机浮动', '0.05', '（0～1）', '0.3 = 上下浮动 30%')}
+          </div>
+          <div class="grid cols-2">${RANGE('min', 'cap', '打字时间范围', '秒', '最长为 0 时不延迟')}
+            <div class="field"><label>深夜时段（打字变慢）</label><div class="row wrap hz-night" style="gap:6px">
+              <input class="input" type="number" step="1" data-h="night_start"><span class="muted">点到</span>
+              <input class="input" type="number" step="1" data-h="night_end"><span class="muted">点，慢</span>
+              <input class="input" type="number" step="0.1" data-h="night_factor"><span class="muted">倍</span></div>
+              <div class="small faint" style="margin-top:2px">1 倍 = 不变慢</div></div></div>
+          <div class="grid cols-2">${RANGE('settle_min', 'settle_max', '等对方说完的时间（倍数）', '倍', '每批随机取一个倍数，1～1 = 不随机')}
+            ${RANGE('battle_gap_min', 'battle_gap_max', '战斗模式两次回击间隔', '秒')}</div>
+          <div class="grid cols-3">${NUM('battle_hourly_cap', '战斗每小时回击软上限', '1', '次', '超过后间隔变 3 倍；0 = 不限')}</div>
+        </div></details>
+        <div class="row"><button class="btn primary" id="hzSave">保存</button><button class="btn ghost" id="hzReset">恢复默认</button><span class="small faint" id="hzDirty"></span></div>
+      </div>`;
+    $$('[data-h]', paceBox).forEach((i) => { i.value = hz.values[i.dataset.h]; i.oninput = () => { $('#hzDirty').textContent = '有改动，记得保存'; }; });
+    const rt = () => { $('#hzRateT').textContent = $('#hzRate').value + '%'; };
+    rt(); $('#hzRate').oninput = () => { rt(); $('#hzDirty').textContent = '有改动，记得保存'; };
+    $('#hzSave').onclick = (e) => busy(e.currentTarget, async () => {
+      const values = {}; $$('[data-h]', paceBox).forEach((i) => { values[i.dataset.h] = i.value; });
+      hz.values = (await A(id, '/api/bot/humanize', {method: 'POST', json: {values}})).values;
+      const r = +$('#hzRate').value / 100;
+      if (Math.abs(r - vrate) > 1e-6) { await A(id, '/api/voice_reply', {method: 'POST', json: {global: {rate: r}}}); vrate = r; }
+      drawPace(); toast('已保存');
+    });
+    $('#hzReset').onclick = (e) => busy(e.currentTarget, async () => {
+      if (!await modal({title: '恢复默认？', body: '<p class="muted small">发送间隔恢复成 换人 20～45 秒 / 同一人 2～5 秒，拟人化全部关闭；语音条比例不变。</p>', ok: '恢复默认'})) return;
+      hz.values = (await A(id, '/api/bot/humanize', {method: 'POST', json: {reset: true}})).values;
+      drawPace(); toast('已恢复默认');
+    });
+  }
+  loadPace();
   const seg = () => $$('#modeSeg button').forEach((b) => b.classList.toggle('on', b.dataset.m === mode.mode));
   seg();
   const save = async (patch) => { try { mode = Object.assign(mode, await A(id, '/api/send_mode', {method: 'POST', json: patch})); seg(); toast('已保存'); loadAccounts(true); } catch (e) { toast(e.message, 'err'); } };

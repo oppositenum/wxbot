@@ -288,3 +288,7 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; min-height:
 .note-btn:hover { color: var(--brand-d); background: var(--brand-50); }
 
 .call-rec { white-space: nowrap; }
+
+.hz-more > summary { cursor: pointer; color: var(--text-2); font-weight: 500; }
+.hz-night .input { width: 64px; }
+.hz-night span { white-space: nowrap; }

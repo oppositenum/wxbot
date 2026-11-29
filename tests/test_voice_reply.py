@@ -8,7 +8,9 @@ from core import voice_reply as vr
 class VoiceReplyTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.p = [patch("config.WORK_DIR", self.tmp.name), patch("core.voice_reply.available", return_value=True)]
+        self.p = [patch("config.WORK_DIR", self.tmp.name), patch("core.voice_reply.available", return_value=True),
+                  # 这些用例测的是模式/字数/偏好,不是 rate;把 rate 默认改回 1 保持确定(rate 的随机行为由 test_send_pacing 覆盖)
+                  patch.dict("core.voice_reply.DEFAULTS", {"rate": 1.0})]
         for p in self.p:
             p.start()
 

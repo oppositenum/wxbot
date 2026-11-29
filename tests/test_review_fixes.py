@@ -357,7 +357,8 @@ class Media(Isolated):
 
     def test_passive_media_no_extra_model_calls(self):
         out = bot._passive_content("friend", self.msg)
-        self.assertIn("未读取", out); self.assertNotIn("PRIVATE_XML", out)
+        # 中性标签喂给模型(不含内部指令,免得模型照抄发出去);原始 XML 不泄露
+        self.assertEqual(out, "[图片]"); self.assertNotIn("PRIVATE_XML", out)
 
 
 class Authorization(Isolated):

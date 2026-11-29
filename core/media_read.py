@@ -7,9 +7,11 @@ from core import imgdec, media, llm
 
 
 HONESTY = (
-    "\n【媒体真实性】只有标注已解析的媒体才有可引用的内容；视频封面不是完整视频。"
-    "标注未读取的媒体内容未知，禁止声称看过/听懂，禁止描述、推测具体场景或声音。"
-    "同批有文字就正常回应文字，必要时简短说明媒体没读到；不要向用户暴露内部状态、密钥或接口细节。"
+    "\n【媒体真实性】只有标注「已解析」的媒体才有可引用的内容；视频封面不是完整视频。"
+    "只写成 [图片]/[语音]/[视频]（没有「已解析」）的媒体内容未知，禁止声称看过/听懂，禁止描述、推测具体场景或声音。"
+    "同批有文字就正常回应文字，必要时简短说明媒体没读到。"
+    "绝不要把 [图片]/[语音]/[视频] 这类标签或任何方括号内部标注当成要发的话原样发出去；"
+    "不要向用户暴露内部状态、密钥或接口细节。"
 )
 LABELS = {3: "图片", 34: "语音", 43: "视频封面"}
 VISION_PROMPT = (
@@ -32,11 +34,20 @@ class Result:
             return f"[{self.kind}已解析：{self.text}]"
         return f"[{self.kind}未读取：内容未知，不得描述或猜测]"
 
+    def label(self):
+        """喂给模型的对话轮渲染。成功带内容;未读取只给中性标签(和微信界面一样),
+        不含「禁止描述」这类内部指令——否则模型会把自己上一条语音看成这句指令再照抄发出去
+        (2026-11-29 实见:回复变成「[语音未读取：内容未知，不得描述或猜测]」)。
+        防伪造的约束放在系统提示 HONESTY 里,不靠轮次内容。"""
+        if self.status == "success":
+            return f"[{self.kind}已解析：{self.text}]"
+        return {"视频封面": "[视频]"}.get(self.kind, f"[{self.kind}]")
+
 
 def unavailable_context(msg):
     """For proactive paths: reuse evidence only; never initiate another paid request."""
     native = native_voice(msg)
-    return (native or Result("not_read", LABELS[msg["type"]])).context()
+    return (native or Result("not_read", LABELS[msg["type"]])).label()
 
 
 def _failure_reason(reason):

@@ -31,3 +31,14 @@ class TeamCard(unittest.TestCase):
         self.assertEqual(a["des"], "该微信号因异常的使用行为…")
         self.assertEqual(a["url"], "https://weixin110.qq.com/x")
         self.assertEqual(a["articles"][0]["digest"], "该微信号因异常的使用行为…")
+
+
+class MediaLabelNoParrot(unittest.TestCase):
+    def test_unread_media_renders_neutral_not_internal_instruction(self):
+        from core import media_read
+        for kind, want in (("语音", "[语音]"), ("图片", "[图片]"), ("视频封面", "[视频]")):
+            r = media_read.Result("not_read", kind)
+            self.assertEqual(r.label(), want)                       # 喂模型:中性标签
+            self.assertIn("不得描述", r.context())                   # 内部提示文案保留但不进对话轮
+        ok = media_read.Result("success", "语音", "你好呀")
+        self.assertEqual(ok.label(), "[语音已解析：你好呀]")

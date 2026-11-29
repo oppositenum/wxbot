@@ -360,7 +360,7 @@ def _media_result(chat, m):
 def _enrich_media(chat, m):
     if m.get("type") not in media_read.LABELS:
         return m.get("content") or ""
-    return _media_result(chat, m).context()
+    return _media_result(chat, m).label()
 
 
 def _passive_content(chat, m):
@@ -369,10 +369,10 @@ def _passive_content(chat, m):
         return m.get("content") or ""
     native = media_read.native_voice(m)
     if native:
-        return native.context()
+        return native.label()
     identity = m.get("server_id") or m.get("local_id")
     result = _media_desc.get((config.account_key(), chat, identity)) if identity is not None else None
-    return result.context() if result else media_read.unavailable_context(m)
+    return result.label() if result else media_read.unavailable_context(m)
 
 
 def _passive_turns(chat, messages_, now):
@@ -435,14 +435,14 @@ def _ai_reply(persona, chat_username, msg, context_msgs, rules=None, batch_msgs=
             if cm.get("type") == 3 and media_key(cm) in look:
                 if media_key(cm) not in media_results:
                     media_results[media_key(cm)] = _media_result(chat_username, cm)
-                return media_results[media_key(cm)].context()
+                return media_results[media_key(cm)].label()
             return "[图片]" if cm.get("type") == 3 else "[视频]"
         if cm.get("type") not in media_read.LABELS:
             return cm.get("content") or ""
         key = (cm.get("server_id"), cm.get("local_id"), cm.get("type"))
         if key not in media_results:
             media_results[key] = _media_result(chat_username, cm)
-        return media_results[key].context()
+        return media_results[key].label()
 
     from core import reply_context
     raw_batch = list(batch_msgs if batch_msgs is not None else [msg])

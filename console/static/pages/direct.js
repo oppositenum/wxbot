@@ -241,7 +241,7 @@
     drawTarget(); upd();
     await Promise.all([loadStatus(), loadHistory(), loadExtra()]);
     const t1 = setInterval(() => { if (!sending) loadHistory(); }, 6000);
-    const t2 = setInterval(loadStatus, 20000);
+    const t2 = setInterval(() => { if (!document.hidden) loadStatus(); }, 60000);  // 直发状态很少变,页面可见时才查
     onLeave(() => { clearInterval(t1); clearInterval(t2); });
   };
 })();

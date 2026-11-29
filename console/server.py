@@ -529,13 +529,20 @@ async def account_status(acct, fresh=False):
         return st
     b = backend(acct)
     try:
-        s, me, ds, bot, mode = await asyncio.gather(
-            b.json("/api/status"), b.json("/api/me"), b.json("/api/direct/status"), b.json("/api/bot"),
+        s, me, bot, mode = await asyncio.gather(
+            b.json("/api/status"), b.json("/api/me"), b.json("/api/bot"),
             b.json("/api/send_mode"), return_exceptions=True)
     except Exception:  # noqa: BLE001
-        s = me = ds = bot = mode = None
+        s = me = bot = mode = None
     ok = lambda x: x if isinstance(x, dict) else None
-    s, me, ds, bot, mode = ok(s), ok(me), ok(ds), ok(bot), ok(mode)
+    s, me, bot, mode = ok(s), ok(me), ok(bot), ok(mode)
+    # 直发状态会把 Frida 注入微信,只在「直发」模式才查(界面发送模式下完全不碰微信进程)。
+    ds = None
+    if mode and mode.get("mode") == "direct":
+        try:
+            ds = ok(await b.json("/api/direct/status"))
+        except Exception:  # noqa: BLE001
+            ds = None
     st["backend"] = s is not None
     if s is None:
         st["state"] = "starting"

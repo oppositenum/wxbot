@@ -37,3 +37,4 @@ output/
 # wxdirect 构建产物(镜像里按微信二进制 sha 现生成/编译)
 docker/wxdirect/wxdirect_offsets.h
 docker/wxdirect/*.so
+docker/wxdirect/err

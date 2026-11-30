@@ -1434,6 +1434,29 @@ def api_kb_add():
     return jsonify({"ok": True})
 
 
+@app.post("/api/kb/import_file")
+def api_kb_import_file():
+    from core import knowledge, docextract
+    f = request.files.get("file") if request.files else None
+    data = f.read() if f is not None else (request.get_data() or b"")
+    name = (f.filename if f is not None else request.args.get("name")) or "upload"
+    if not data:
+        return jsonify({"ok": False, "error": "没有收到文件"}), 400
+    if len(data) > 30 * 1024 * 1024:
+        return jsonify({"ok": False, "error": "文件超过 30MB"}), 400
+    try:
+        text, kind = docextract.extract(name, data)
+    except docextract.ExtractError as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+    text = (text or "").strip()
+    if len(text) < 2:
+        return jsonify({"ok": False, "error": "没抽到文字"}), 400
+    import os as _os
+    n = knowledge.import_text(text, source=request.form.get("source") or _os.path.basename(name),
+                              title_prefix=_os.path.splitext(_os.path.basename(name))[0][:30])
+    return jsonify({"ok": True, "chunks": n, "chars": len(text), "kind": kind, "name": _os.path.basename(name)})
+
+
 @app.post("/api/kb/delete")
 def api_kb_delete():
     from core import knowledge

@@ -188,9 +188,11 @@
       const docs = kb.docs || [];
       body.innerHTML = `<div class="ai-kb">
         <div class="stack">
-          <div class="muted small">粘贴文档或 FAQ，按段落自动切块。开启 Agent 的「查知识库」后，机器人会先检索这里再回答。</div>
+          <div class="muted small">粘贴文档或 FAQ，或导入文件（txt/md/csv/json、Word .docx、图片 OCR），按段落自动切块。开启 Agent 的「查知识库」后，机器人会先检索这里再回答。知识库只存文字；要让机器人命中后把图片发给对方，用「业务词库」。</div>
           <textarea class="input" id="kbText" rows="6" placeholder="例如：营业时间是每天 9:00–21:00；退货请在 7 天内……"></textarea>
-          <div class="row"><input class="input" id="kbSrc" placeholder="来源标签（可选，如 faq）" style="max-width:240px"><span class="grow"></span><button class="btn primary" id="kbAdd">切块导入</button></div>
+          <div class="row"><input class="input" id="kbSrc" placeholder="来源标签（可选，如 faq）" style="max-width:240px"><span class="grow"></span>
+            <input type="file" id="kbFile" accept=".txt,.md,.markdown,.csv,.tsv,.json,.log,.htm,.html,.docx,.png,.jpg,.jpeg,.gif,.webp,.bmp" style="display:none">
+            <button class="btn" id="kbFileBtn">📄 导入文件</button><button class="btn primary" id="kbAdd">切块导入</button></div>
           <details class="ai-adv"><summary>检索测试</summary>
             <div class="row" style="margin-top:10px"><input class="input" id="kbQ" placeholder="输入问题，看能检索到哪些块"><button class="btn" id="kbSearch">检索</button></div>
             <div id="kbHits" style="margin-top:8px"></div></details>
@@ -205,6 +207,17 @@
         const r = await PA(id, '/api/kb/add', {method: 'POST', json: {content, source: $('#kbSrc').value.trim() || 'import', chunk: true}});
         toast(`已导入 ${r.chunks || 1} 块`, 'ok'); loadKb();
       });
+      $('#kbFileBtn').onclick = () => $('#kbFile').click();
+      $('#kbFile').onchange = (ev) => {
+        const f = ev.target.files[0]; if (!f) return;
+        busy($('#kbFileBtn'), async () => {
+          const fd = new FormData(); fd.append('file', f);
+          if ($('#kbSrc').value.trim()) fd.append('source', $('#kbSrc').value.trim());
+          const r = await PA(id, '/api/kb/import_file', {method: 'POST', body: fd});
+          const how = r.kind === 'ocr' ? '图片 OCR' : r.kind === 'word' ? 'Word' : r.kind === 'html' ? '网页' : '文本';
+          toast(`${esc(r.name)}:${how}，导入 ${r.chunks} 块（${r.chars} 字）`, 'ok'); loadKb();
+        }).finally(() => { ev.target.value = ''; });
+      };
       $('#kbSearch').onclick = (e) => busy(e.currentTarget, async () => {
         const q = $('#kbQ').value.trim(); if (!q) return;
         const r = await PA(id, `/api/kb/search?q=${encodeURIComponent(q)}&k=5`);

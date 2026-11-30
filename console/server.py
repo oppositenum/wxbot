@@ -115,6 +115,11 @@ async def security_headers(request, handler):
         resp.headers.setdefault("X-Frame-Options", "SAMEORIGIN")         # 别的网站不能把控制台套进 iframe 骗点击
         resp.headers.setdefault("X-Content-Type-Options", "nosniff")
         resp.headers.setdefault("Referrer-Policy", "same-origin")
+        # SPA 资源不要启发式缓存:加 no-cache 让浏览器每次用 ETag 校验,更新后立刻生效
+        # (aiohttp static 只给 ETag/Last-Modified,不给 Cache-Control,Chrome 会直接用旧文件)
+        pth = request.path
+        if (pth.startswith("/ui/") and not pth.startswith("/ui/fonts/")) or pth == "/":
+            resp.headers["Cache-Control"] = "no-cache"
     return resp
 
 

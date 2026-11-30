@@ -51,7 +51,12 @@ websockify --web=/usr/share/novnc 6080 localhost:5900 \
   >"$STATE_DIR/novnc.log" 2>&1 &
 
 sleep 2
-wechat >"$STATE_DIR/wechat.log" 2>&1 &
+# 原生直发库(替代 Frida 注入):只给微信这条加 LD_PRELOAD,不外泄给后台/工具
+if [ -f /opt/wxbot/libwxdirect.so ]; then
+  LD_PRELOAD="/opt/wxbot/libwxdirect.so${LD_PRELOAD:+:$LD_PRELOAD}" wechat >"$STATE_DIR/wechat.log" 2>&1 &
+else
+  wechat >"$STATE_DIR/wechat.log" 2>&1 &
+fi
 
 if [[ "${WXBOT_MEDIA_CAPTURE:-1}" == "1" ]] \
     && [[ -f /app/docker/frida_capture_supervisor.py ]]; then

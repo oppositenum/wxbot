@@ -44,4 +44,21 @@ COPY --chown=wechat:wechat docker/frida_capture.js docker/frida_capture_supervis
 COPY docker/start.sh /usr/local/bin/start-wxbot
 COPY docker/ubuntu-manual/start-ubuntu-wechat /usr/local/bin/start-ubuntu-wechat
 
+# 原生直发库(libwxdirect.so):LD_PRELOAD 进微信,替代 Frida 运行时注入——不 ptrace、不留
+# frida/gum 指纹(两个号先后被微信判「外挂」的主因)。按微信二进制实际 sha256 对应的 profile
+# 生成偏移头再编译;没有 profile 就跳过(回退 Frida/界面)。/usr/local/bin/wechat 包装脚本给
+# 所有 `wechat` 启动(启动脚本、控制台重启)统一加 LD_PRELOAD。源码 docker/wxdirect/。
+COPY docker/wxdirect/gen_offsets.py docker/wxdirect/wxdirect.c /tmp/wxd/
+RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev \
+    && install -d /opt/wxbot \
+    && sha=$(sha256sum /opt/wechat/wechat | cut -d' ' -f1) \
+    && if PYTHONPATH=/app python3 /tmp/wxd/gen_offsets.py "$sha" > /tmp/wxd/wxdirect_offsets.h 2>/tmp/wxd/err; then \
+         gcc -shared -fPIC -O2 -I/tmp/wxd -o /opt/wxbot/libwxdirect.so /tmp/wxd/wxdirect.c -lpthread \
+         && printf '#!/bin/sh\nexport LD_PRELOAD=/opt/wxbot/libwxdirect.so${LD_PRELOAD:+:$LD_PRELOAD}\nexec /opt/wechat/wechat "$@"\n' > /usr/local/bin/wechat \
+         && chmod 0755 /usr/local/bin/wechat \
+         && echo "wxdirect: built for $sha"; \
+       else echo "wxdirect: no profile for $sha, native direct disabled"; cat /tmp/wxd/err || true; fi \
+    && apt-get purge -y gcc libc6-dev && apt-get autoremove -y \
+    && rm -rf /var/lib/apt/lists/* /tmp/wxd
+
 USER wechat

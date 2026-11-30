@@ -41,7 +41,12 @@ fcitx5 -d >"$LOG_DIR/input.log" 2>&1 || true
 x11vnc -display "$DISPLAY" -forever -shared -nopw -noxdamage -rfbport 5900 >"$LOG_DIR/vnc.log" 2>&1 &
 websockify --web=/usr/share/novnc 6080 localhost:5900 >"$LOG_DIR/novnc.log" 2>&1 &
 sleep 2
-wechat >"$LOG_DIR/wechat.log" 2>&1 &
+# 原生直发库(替代 Frida 注入):只给微信这条加 LD_PRELOAD,不外泄给后台/工具
+if [ -f /opt/wxbot/libwxdirect.so ]; then
+  LD_PRELOAD="/opt/wxbot/libwxdirect.so${LD_PRELOAD:+:$LD_PRELOAD}" wechat >"$LOG_DIR/wechat.log" 2>&1 &
+else
+  wechat >"$LOG_DIR/wechat.log" 2>&1 &
+fi
 # The API now runs in the same Ubuntu container as WeChat.  This gives the
 # reader, scheduler, sender and desktop all one account/session boundary.
 mkdir -p /home/wechat/accounts /home/wechat/work

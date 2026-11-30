@@ -109,6 +109,38 @@ def _drop():
             pass
 
 
+# ---- 原生直发通道(LD_PRELOAD libwxdirect.so;替代 Frida 注入) ----
+from core import direct_send_native as _native   # noqa: E402
+
+_native_state = {"ex": None, "sha": None}
+
+
+def _native_exports():
+    """.so 已就绪且版本匹配时返回 NativeExports,否则 None。不注入、不 ptrace。"""
+    if os.environ.get("WXBOT_DIRECT_NATIVE", "1") == "0":
+        return None
+    if not _native.available():
+        _native_state["ex"] = None
+        return None
+    sha, _ver = binary_version()
+    if _native_state["ex"] is not None and _native_state["sha"] == sha:
+        return _native_state["ex"]
+    info = _native.probe()
+    if not info or info.get("sha256") != sha:   # .so 的目标版本和当前微信二进制不一致:不用,免得乱调
+        _native_state["ex"] = None
+        return None
+    _native_state.update(ex=_native.NativeExports(), sha=sha)
+    return _native_state["ex"]
+
+
+def _exports():
+    """发送用的 exports:优先原生(socket),没有再退回 Frida。"""
+    nx = _native_exports()
+    if nx is not None:
+        return nx
+    return _ensure_script().exports_sync
+
+
 def _ensure_script():
     frida = _import_frida()
     if frida is None:
@@ -161,8 +193,17 @@ def status(attach=None):
         from core import send_mode
         attach = send_mode.mode() == "direct"
     with _lock:
-        out = {"frida": _import_frida() is not None}
         sha, ver = binary_version()
+        nx = _native_exports()
+        if nx is not None:
+            out = {"frida": False, "native": True, "transport": "native",
+                   "sha256": sha, "version": ver, "supported": bool(ver)}
+            try:
+                out.update(nx.ready())
+            except Exception as e:  # noqa: BLE001  socket 异常
+                out.update(attached=False, logged_in=False, code="native_error", error=str(e))
+            return out
+        out = {"frida": _import_frida() is not None, "native": False, "transport": "frida"}
         out.update(sha256=sha, version=ver, supported=bool(ver))
         if not attach:
             if _state.get("session") is not None:
@@ -360,13 +401,13 @@ def _dispatch(row, call, wait=WAIT_SECONDS):
     with _lock:
         try:
             try:
-                script = _ensure_script()
+                ex = _exports()
             except DirectSendError:
                 raise
-            except Exception as e:  # 附加阶段失败:肯定还没发
+            except Exception as e:  # 附加/连接阶段失败:肯定还没发
                 _drop()
-                raise DirectSendError("attach_failed", f"附加微信失败:{e}")
-            r = call(script.exports_sync)
+                raise DirectSendError("attach_failed", f"连接微信失败:{e}")
+            r = call(ex)
             if not r.get("ok"):
                 code = r.get("error") or "failed"
                 msg = {"not_logged_in": "微信还没登录完成(停在登录页?)",
@@ -379,7 +420,7 @@ def _dispatch(row, call, wait=WAIT_SECONDS):
             deadline = time.time() + wait
             step, p = 0, {}
             while time.time() < deadline:
-                p = script.exports_sync.poll()
+                p = ex.poll()
                 step = p.get("step") or 0
                 if step:
                     break

@@ -31,7 +31,7 @@ function modal({title, body = '', ok = '确定', cancel = '取消', danger = fal
     bg.addEventListener('click', (e) => {
       const b = e.target.closest('[data-r]'); if (!b && e.target !== bg) return;
       const val = b ? b.dataset.r === '1' : false;
-      const form = {}; $$('input,select', bg).forEach((i) => { form[i.name || i.id] = i.type === 'checkbox' ? i.checked : i.value; });
+      const form = {}; $$('input,select,textarea', bg).forEach((i) => { form[i.name || i.id] = i.type === 'checkbox' ? i.checked : i.value; });
       bg.remove(); resolve(val ? form : null);
     });
     document.body.appendChild(bg); const f = $('input', bg); if (f) f.focus();
@@ -96,6 +96,7 @@ const MENU = [
   ['机器人', 'bot', '机器人与规则', '🤖'],
   ['机器人', 'schedule', '定时任务', '⏰'],
   ['机器人', 'ai', 'AI 模型与知识库', '🧠'],
+  ['机器人', 'faq', '业务词库', '📇'],
   ['机器人', 'persona', '人设与画像', '🎭'],
   ['机器人', 'battle', '战斗模式', '⚔️'],
   ['发送', 'send', '发送设置', '⚡'],

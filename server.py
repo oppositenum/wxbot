@@ -1356,6 +1356,38 @@ def api_bot_persona():
 
 
 # ---------------- 知识库(RAG) ----------------
+@app.get("/api/faq")
+def api_faq_get():
+    from core import faq
+    d = faq.load()
+    names = {}
+    try:
+        from core import bot as botmod
+        for u in d.get("enabled_chats") or []:
+            names[u] = botmod.send_name_for(u) or u
+    except Exception:  # noqa: BLE001
+        pass
+    return jsonify({"ok": True, "chat_names": names, **d})
+
+
+@app.post("/api/faq")
+def api_faq_set():
+    from core import faq
+    body = request.get_json(force=True, silent=True) or {}
+    try:
+        d = faq.save(body)
+    except (TypeError, ValueError) as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+    return jsonify({"ok": True, **d})
+
+
+@app.post("/api/faq/test")
+def api_faq_test():
+    from core import faq
+    body = request.get_json(force=True, silent=True) or {}
+    return jsonify({"ok": True, "hit": faq.preview(str(body.get("text") or ""))})
+
+
 @app.get("/api/kb")
 def api_kb_list():
     from core import knowledge

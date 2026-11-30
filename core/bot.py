@@ -1141,6 +1141,36 @@ def do_action(rule, msg, chat_username, groups, log, context_msgs=None, rules=No
         r = sender.send_text(target, text, chat_username=act.get("to_username"))
         log(f"  转发[{rule['name']}] -> {target}: {text!r} => {r}")
     elif kind == "reply_ai":
+        # 业务词库(固定话术):客服会话里命中关键词就原样回,不走大模型(100% 可控)
+        from core import faq
+        _fdata = faq.load()
+        if faq.enabled_for(chat_username, _fdata):
+            _batch = batch_msgs or [msg]
+            _inbound = "\n".join((m.get("content") or "") for m in _batch if not m.get("is_self"))
+            _hit = faq.match(chat_username, _inbound, _fdata)
+            if _hit:
+                blocked = sender.preflight(chat_username)
+                if blocked:
+                    return blocked
+                _target = send_name_for(chat_username)
+                _jid = send_ledger.stable_id(sessions.capture()["account"], chat_username, "faq", [msg.get("local_id")])
+                r = sender.send_text(_target, _hit["answer"], chat_username=chat_username, job_id=_jid)
+                log(f"  [业务词库·{_hit['trigger']}] -> {_target}: {_hit['answer'][:40]!r} => {r}")
+                return r
+            _fb, _fbtext = faq.fallback(_fdata)
+            if _fb == "none":
+                log("  [业务词库] 未命中,按设置不自动回复")
+                return {"ok": True, "status": "skipped", "reason": "faq_no_match", "retryable": False}
+            if _fb == "text" and _fbtext.strip():
+                blocked = sender.preflight(chat_username)
+                if blocked:
+                    return blocked
+                _target = send_name_for(chat_username)
+                _jid = send_ledger.stable_id(sessions.capture()["account"], chat_username, "faq_fb", [msg.get("local_id")])
+                r = sender.send_text(_target, _fbtext, chat_username=chat_username, job_id=_jid)
+                log(f"  [业务词库·兜底] -> {_target}: {_fbtext[:40]!r} => {r}")
+                return r
+            # _fb == "ai":没命中 → 照常走下面的 AI 人设回复
         blocked = sender.preflight(chat_username)
         if blocked:
             return blocked

@@ -1,0 +1,7 @@
+.faq-page { max-width: 1000px; }
+.faq-list { display: flex; flex-direction: column; }
+.faq-row { display: flex; gap: 12px; align-items: flex-start; padding: 12px 20px; border-top: 1px solid var(--line-2); }
+.faq-row.off { opacity: .5; }
+.faq-trig { background: var(--brand-50); color: var(--brand-d); border-radius: 6px; padding: 1px 8px; font-size: 12.5px; }
+.faq-ans { margin-top: 6px; color: var(--text-2); font-size: 13.5px; white-space: pre-wrap; line-height: 1.5; }
+.switch.sm { transform: scale(.85); flex: none; }

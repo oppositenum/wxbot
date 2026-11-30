@@ -97,3 +97,36 @@ class FaqBotHook(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FaqImage(unittest.TestCase):
+    PNG = bytes.fromhex("89504e470d0a1a0a0000000d49484452000000010000000108020000009077053e"
+                        "0000000c4944415408d763f8cfc0f01f0005000155a2b4e30000000049454e44ae426082")
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        p = patch.object(faq.config, "account_dir", return_value=self.tmp.name)
+        p.start(); self.addCleanup(p.stop)
+
+    def test_save_image_and_match_returns_path(self):
+        name = faq.save_image(self.PNG)
+        self.assertTrue(name.endswith(".png"))
+        d = faq.save({"enabled_chats": ["c"], "entries": [
+            {"triggers": ["户型图"], "answer": "见图", "image": name}]})
+        self.assertEqual(d["entries"][0]["image"], name)
+        hit = faq.match("c", "发个户型图看看")
+        self.assertEqual(hit["answer"], "见图")
+        self.assertTrue(hit["image"].endswith(name) and os.path.isfile(hit["image"]))
+
+    def test_non_image_rejected(self):
+        with self.assertRaises(ValueError):
+            faq.save_image(b"not an image")
+
+    def test_image_only_entry_allowed_and_unused_image_pruned(self):
+        a = faq.save_image(self.PNG)
+        b = faq.save_image(self.PNG)
+        d = faq.save({"entries": [{"triggers": ["图"], "answer": "", "image": a}]})  # 只发图
+        self.assertEqual(len(d["entries"]), 1)
+        self.assertTrue(os.path.isfile(os.path.join(faq.media_dir(), a)))
+        self.assertFalse(os.path.isfile(os.path.join(faq.media_dir(), b)))  # 没被引用 → 清掉

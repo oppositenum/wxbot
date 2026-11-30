@@ -1381,6 +1381,31 @@ def api_faq_set():
     return jsonify({"ok": True, **d})
 
 
+@app.post("/api/faq/image")
+def api_faq_image_upload():
+    from core import faq
+    data = request.get_data() or b""
+    f = request.files.get("file") if request.files else None
+    if f is not None:
+        data = f.read()
+    if not data:
+        return jsonify({"ok": False, "error": "没有收到图片"}), 400
+    try:
+        name = faq.save_image(data)
+    except ValueError as e:
+        return jsonify({"ok": False, "error": str(e)}), 400
+    return jsonify({"ok": True, "image": name})
+
+
+@app.get("/api/faq/image/<name>")
+def api_faq_image_get(name):
+    from core import faq
+    p = faq.image_path(name)
+    if not p:
+        return jsonify({"ok": False, "error": "没有这张图"}), 404
+    return send_file(p)
+
+
 @app.post("/api/faq/test")
 def api_faq_test():
     from core import faq

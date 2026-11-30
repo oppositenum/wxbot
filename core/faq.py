@@ -64,6 +64,7 @@ def _clean_entry(e):
         "match": "exact" if e.get("match") == "exact" else "contains",
         "triggers": [str(t).strip() for t in (e.get("triggers") or []) if str(t).strip()][:50],
         "answer": str(e.get("answer") or "")[:2000],
+        "image": os.path.basename(str(e.get("image") or ""))[:120],
         "note": str(e.get("note") or "")[:60],
     }
 
@@ -93,7 +94,10 @@ def save(patch):
         if "fallback_text" in patch:
             d["fallback_text"] = str(patch["fallback_text"] or "")[:500]
         if "entries" in patch:
-            d["entries"] = [_clean_entry(e) for e in (patch["entries"] or []) if isinstance(e, dict) and (e.get("answer") or "").strip() and (e.get("triggers"))][:500]
+            d["entries"] = [_clean_entry(e) for e in (patch["entries"] or [])
+                            if isinstance(e, dict) and e.get("triggers")
+                            and ((e.get("answer") or "").strip() or e.get("image"))][:500]
+            self_prune_images(d["entries"])
         _save(d)
         return d
 
@@ -122,9 +126,11 @@ def match(chat, text, data=None):
                 continue
             hit = (nt == ng) if e.get("match") == "exact" else (ng in nt)
             if hit and (best is None or len(ng) > best[0]):
-                best = (len(ng), e.get("answer") or "", e.get("id"), trig)
-    if best and best[1].strip():
-        return {"answer": best[1], "id": best[2], "trigger": best[3]}
+                best = (len(ng), e, trig)
+    if best:
+        e, trig = best[1], best[2]
+        return {"answer": e.get("answer") or "", "image": image_path(e.get("image")),
+                "id": e.get("id"), "trigger": trig}
     return None
 
 
@@ -141,10 +147,68 @@ def preview(text, data=None):
         for trig in e.get("triggers") or []:
             ng = _norm(trig)
             if ng and ((nt == ng) if e.get("match") == "exact" else (ng in nt)) and (best is None or len(ng) > best[0]):
-                best = (len(ng), e.get("answer") or "", e.get("id"), trig, e.get("note") or "")
-    if best and best[1].strip():
-        return {"answer": best[1], "id": best[2], "trigger": best[3], "note": best[4]}
+                best = (len(ng), e, trig)
+    if best:
+        e, trig = best[1], best[2]
+        return {"answer": e.get("answer") or "", "image": e.get("image") or "",
+                "id": e.get("id"), "trigger": trig, "note": e.get("note") or ""}
     return None
+
+
+IMG_MAGIC = {b"\x89PNG\r\n\x1a\n": "png", b"\xff\xd8\xff": "jpg", b"GIF87a": "gif", b"GIF89a": "gif",
+             b"RIFF": "webp"}
+
+
+def media_dir():
+    d = os.path.join(config.account_dir(), "faq_media")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def image_ext(head):
+    for magic, ext in IMG_MAGIC.items():
+        if head.startswith(magic):
+            if magic == b"RIFF" and head[8:12] != b"WEBP":
+                continue
+            return ext
+    return None
+
+
+def save_image(data):
+    """存图,返回文件名。非图片抛 ValueError。"""
+    ext = image_ext(data[:16])
+    if not ext:
+        raise ValueError("只支持 PNG / JPG / GIF / WEBP 图片")
+    if len(data) > 20 * 1024 * 1024:
+        raise ValueError("图片超过 20MB")
+    import uuid as _uuid
+    name = _uuid.uuid4().hex + "." + ext
+    with open(os.path.join(media_dir(), name), "wb") as f:
+        f.write(data)
+    return name
+
+
+def image_path(name):
+    """词条图片的绝对路径;没有或文件不在返回空串。"""
+    name = os.path.basename(str(name or ""))
+    if not name:
+        return ""
+    p = os.path.join(media_dir(), name)
+    return p if os.path.isfile(p) else ""
+
+
+def self_prune_images(entries):
+    """删掉没有被任何词条引用的图片文件(改图/删词条后清理)。"""
+    used = {e.get("image") for e in entries if e.get("image")}
+    try:
+        for f in os.listdir(media_dir()):
+            if f not in used:
+                try:
+                    os.remove(os.path.join(media_dir(), f))
+                except OSError:
+                    pass
+    except OSError:
+        pass
 
 
 def fallback(data=None):

@@ -1153,10 +1153,18 @@ def do_action(rule, msg, chat_username, groups, log, context_msgs=None, rules=No
                 if blocked:
                     return blocked
                 _target = send_name_for(chat_username)
-                _jid = send_ledger.stable_id(sessions.capture()["account"], chat_username, "faq", [msg.get("local_id")])
-                r = sender.send_text(_target, _hit["answer"], chat_username=chat_username, job_id=_jid)
-                log(f"  [业务词库·{_hit['trigger']}] -> {_target}: {_hit['answer'][:40]!r} => {r}")
-                return r
+                _acct = sessions.capture()["account"]
+                r = None
+                if (_hit.get("answer") or "").strip():
+                    _jid = send_ledger.stable_id(_acct, chat_username, "faq", [msg.get("local_id")])
+                    r = sender.send_text(_target, _hit["answer"], chat_username=chat_username, job_id=_jid)
+                    log(f"  [业务词库·{_hit['trigger']}] -> {_target}: {_hit['answer'][:40]!r} => {r}")
+                if _hit.get("image"):
+                    _jidi = send_ledger.stable_id(_acct, chat_username, "faq_img", [msg.get("local_id")])
+                    ri = sender.send_image(_target, _hit["image"], chat_username=chat_username, job_id=_jidi)
+                    log(f"  [业务词库·图 {_hit['trigger']}] -> {_target} => {ri}")
+                    r = r or ri
+                return r or {"ok": True, "status": "skipped", "reason": "faq_empty", "retryable": False}
             _fb, _fbtext = faq.fallback(_fdata)
             if _fb == "none":
                 log("  [业务词库] 未命中,按设置不自动回复")

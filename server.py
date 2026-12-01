@@ -457,6 +457,8 @@ def _bot_loop():
     reply_inbox.start(lambda: _bot['running'])
     from core import local_media
     local_media.start()
+    from core import img_capture
+    img_capture.start()             # 外部 inotify 收图秒抢(硬链到 capture 目录,供 imgdec 读取)
     cur_session = sessions.observe()
     _bot["state"] = botmod.load_state()
     botmod.load_pending()        # 恢复去抖待回队列:重启前正等待回复的消息不丢,启动后补回
@@ -2439,6 +2441,8 @@ def main():
     config.ensure_dirs()
     from core import humanize
     humanize.enable_pacing(True)          # 自动发送之间拉开间隔(防风控)
+    from core import img_capture
+    img_capture.start()                   # 收图秒抢(外部 inotify,独立于机器人开关)
     from core import moments
     moments.start_loop()
     from core import sender

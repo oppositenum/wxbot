@@ -1,9 +1,29 @@
 """Media evidence for replies. No UI interaction, key refresh or feature activation."""
 import io
 import json
+import os
+import time
 from dataclasses import dataclass
 
 from core import imgdec, media, llm
+
+# 图片/视频刚收到时,微信要几秒才把 .dat 下到磁盘(实测约 3~4 秒)。机器人收到就回复,
+# 那一刻字节还没落地 → 读空 →「没读到图」。回复前最多等这么久让它下完再读(语音是本地的,不等)。
+DOWNLOAD_WAIT = float(os.environ.get("WXBOT_MEDIA_WAIT", "7"))   # 秒,0=不等(老行为)
+DOWNLOAD_POLL = 0.8
+
+
+def _fetch_media(getter, chat, local_id, allow_wait):
+    """取媒体字节;图片/视频没下完就隔一会儿重试,直到拿到或超时。返回 (data, mime)。"""
+    deadline = time.monotonic() + (DOWNLOAD_WAIT if allow_wait else 0)
+    while True:
+        try:
+            data, mime = getter(chat, local_id)
+        except (OSError, TypeError, ValueError):
+            data, mime = None, "file_unavailable"
+        if data or time.monotonic() >= deadline:
+            return data, mime
+        time.sleep(DOWNLOAD_POLL)
 
 
 HONESTY = (
@@ -89,12 +109,10 @@ def read(chat, msg, cfg):
     t = msg["type"]
     if t == 34 and not cfg.get("enable_stt"):
         return Result("disabled", kind)
+    getter = {3: imgdec.get_msg_image, 34: media.get_msg_voice,
+              43: media.get_msg_video_thumb}[t]
     try:
-        getter = {3: imgdec.get_msg_image, 34: media.get_msg_voice,
-                  43: media.get_msg_video_thumb}[t]
-        data, mime = getter(chat, msg.get("local_id"))
-    except (OSError, TypeError, ValueError):
-        return Result("file_unavailable", kind)
+        data, mime = _fetch_media(getter, chat, msg.get("local_id"), allow_wait=(t != 34))
     except Exception:
         return Result("decode_failed", kind)
     if not data:

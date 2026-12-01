@@ -551,8 +551,9 @@ async function pageChats(view, id) {
       <div class="grow"><b class="ellipsis">${esc(x.name || x.username)}</b><div class="faint small mono">${esc(x.username)}</div></div>
       ${x.is_group ? '<button class="btn sm" id="atBtn">@ 成员</button>' : ''}</div>
       <div class="msgs" id="msgs"><div class="empty"><span class="spinner" style="margin:auto"></span></div></div>
-      <div class="compose"><div id="qbar"></div><textarea id="text" placeholder="输入消息，Enter 发送，Shift+Enter 换行"></textarea>
-      <div class="row"><span class="faint small grow" id="sendHint">${s.send_mode === 'direct' ? '直发' : '界面发送'} · 群里写「@成员名」会变成真 @（直发）</span><button class="btn primary" id="sendBtn">发送</button></div></div>`;
+      <div class="compose"><div id="qbar"></div><textarea id="text" placeholder="输入消息，Enter 发送，Shift+Enter 换行；图片可直接粘贴或拖进来"></textarea>
+      <input type="file" id="imgFile" accept="image/*" style="display:none">
+      <div class="row"><button class="btn sm ghost" id="imgBtn" title="发图片">🖼️ 图片</button><span class="faint small grow" id="sendHint">${s.send_mode === 'direct' ? '直发' : '界面发送'} · 可粘贴/拖图 · 群里写「@成员名」会变成真 @（直发）</span><button class="btn primary" id="sendBtn">发送</button></div></div>`;
     $('#back').onclick = () => $('#chat').classList.remove('open');
     const ta = $('#text');
     ta.onkeydown = (e) => {
@@ -562,6 +563,21 @@ async function pageChats(view, id) {
     ta.oninput = () => { if (cur && cur.is_group) atCheck(); };
     ta.onclick = () => { if (cur && cur.is_group) atCheck(); };
     $('#sendBtn').onclick = send;
+    // 图片:粘贴 / 拖拽 / 点按钮选文件
+    ta.addEventListener('paste', (e) => {
+      const items = (e.clipboardData && e.clipboardData.items) || [];
+      for (const it of items) {
+        if (it.type && it.type.startsWith('image/')) { const f = it.getAsFile(); if (f) { e.preventDefault(); sendImage(f); return; } }
+      }
+    });
+    const pane = $('#pane');
+    pane.ondragover = (e) => { e.preventDefault(); };
+    pane.ondrop = (e) => {
+      const f = e.dataTransfer && [...(e.dataTransfer.files || [])].find((x) => x.type.startsWith('image/'));
+      if (f) { e.preventDefault(); sendImage(f); }
+    };
+    $('#imgBtn').onclick = () => $('#imgFile').click();
+    $('#imgFile').onchange = (ev) => { const f = ev.target.files[0]; if (f) sendImage(f); ev.target.value = ''; };
     if ($('#atBtn')) $('#atBtn').onclick = () => {           // 按钮:插入一个 @ 并打开列表
       const pos = ta.selectionStart, v = ta.value, pre = pos > 0 && !/\s/.test(v[pos - 1]) ? ' ' : '';
       ta.value = v.slice(0, pos) + pre + '@' + v.slice(pos);
@@ -687,6 +703,27 @@ async function pageChats(view, id) {
   function drawQuote() {
     $('#qbar').innerHTML = quote ? `<div class="quote-bar"><span class="grow ellipsis">引用 ${esc(quote.sender_name || (quote.is_self ? '我' : ''))}：${esc(quote.content || '')}</span><button class="btn ghost sm" id="qx">✕</button></div>` : '';
     if (quote) $('#qx').onclick = () => { quote = null; drawQuote(); };
+  }
+  async function sendImage(file) {
+    if (!cur || !file) return;
+    if (file.size > 25 * 1024 * 1024) { toast('图片太大（>25MB）', 'err'); return; }
+    const btn = $('#sendBtn'); btn.disabled = true;
+    const prev = $('#sendHint') && $('#sendHint').textContent;
+    if ($('#sendHint')) $('#sendHint').textContent = '上传并发送图片中…';
+    try {
+      const fd = new FormData();
+      const name = file.name || ('paste-' + Date.now() + '.png');
+      fd.append('file', file, name);
+      const up = await A(id, '/api/upload', {method: 'POST', body: fd});
+      if (!up.ok) throw new Error(up.error || '上传失败');
+      const d = await A(id, '/api/send', {method: 'POST', json: {to: cur.name || cur.username, chat: cur.username, type: 'image', path: up.path}});
+      if (d.ok === false) throw new Error(d.error || '发送失败');
+      for (let i = 0; i < 40 && d.job; i++) {
+        await sleep(700); const r = await A(id, `/api/send/status?job=${d.job}`).catch(() => null);
+        if (r && !['queued', 'running'].includes(r.status)) { if (!r.ok && r.status !== 'done') toast('发送结果：' + (r.reason || r.status), 'err'); break; }
+      }
+      loadMsgs(false); setTimeout(() => loadMsgs(false), 1500);
+    } catch (e) { toast('发图失败：' + e.message, 'err'); } finally { btn.disabled = false; if ($('#sendHint')) $('#sendHint').textContent = prev; }
   }
   async function send() {
     const t = $('#text'); const content = t.value.trim(); if (!content || !cur) return;

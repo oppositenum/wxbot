@@ -132,9 +132,8 @@ def read(chat, msg, cfg):
             return Result("decode_failed", kind)
     try:
         if t == 34:
-            filename = "voice.wav" if mime == "audio/wav" else "voice.mp3"
-            text = llm.transcribe(data, filename=filename, content_type=mime,
-                                  cfg=cfg, strict=True)
+            from core import stt
+            text = stt.transcribe(data, mime=mime, cfg=cfg, strict=True)   # dashscope/whisper 按配置
         else:
             text = llm.describe_image(data, media_type=mime, prompt=VISION_PROMPT, cfg=cfg, strict=True)
     except llm.CapabilityError:

@@ -917,6 +917,21 @@ def api_persona_import():
     return jsonify({"ok": True, "slug": d["slug"]})
 
 
+@app.post("/api/personas/<slug>/update")
+def api_persona_update(slug):
+    """直接编辑人设：名字 / 正文 / 样例。slug 不变。"""
+    b = request.get_json(force=True, silent=True) or {}
+    if b.get("name") is not None and not (b.get("name") or "").strip():
+        return jsonify({"ok": False, "error": "名字不能为空"}), 400
+    if b.get("persona") is not None and not (b.get("persona") or "").strip():
+        return jsonify({"ok": False, "error": "人设内容不能为空"}), 400
+    p = distill.update_persona(slug, name=b.get("name"), persona=b.get("persona"),
+                               samples=b.get("samples"))
+    if not p:
+        return jsonify({"ok": False, "error": "人设不存在"}), 404
+    return jsonify({"ok": True, "slug": p["slug"], "name": p["name"], "persona": p.get("persona")})
+
+
 @app.post("/api/personas/delete")
 def api_persona_delete():
     slug = (request.get_json(force=True, silent=True) or {}).get("slug", "")

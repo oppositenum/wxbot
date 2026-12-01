@@ -166,6 +166,34 @@ def correct(slug, feedback):
     return p
 
 
+def update_persona(slug, name=None, persona=None, samples=None):
+    """直接编辑人设：改名字 / 正文 / 样例。slug 保持不变(不动绑定)。
+
+    手改正文后丢弃 layers——否则后续「纠正」会用 layers 重渲染,把你的手改覆盖掉;
+    丢了 layers 之后,纠正改为把反馈附加到文本尾(见 correct 的老人设分支)。
+    """
+    p = load_persona(slug)
+    if not p:
+        return None
+    if name is not None:
+        nm = name.strip()
+        if nm:
+            p["name"] = nm
+    if persona is not None:
+        new_text = persona.strip()
+        if new_text and new_text != (p.get("persona") or "").strip():
+            p["persona"] = new_text
+            p.pop("layers", None)        # 手改正文 → 不再按 layers 自动重渲染
+            p["edited"] = True
+    if samples is not None:
+        if isinstance(samples, str):
+            samples = [s.strip() for s in samples.splitlines() if s.strip()]
+        p["samples"] = [str(s).strip() for s in samples if str(s).strip()][:40]
+        p.setdefault("stats", {})["count"] = len(p["samples"])
+    _save_persona(p)
+    return p
+
+
 def _person_msgs(group_username, wxid, limit=2000):
     """取某人在群里的发言文本 + 统计。"""
     table = "Msg_" + hashlib.md5(group_username.encode()).hexdigest()

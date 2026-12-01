@@ -34,7 +34,7 @@
         <span class="faint small">本页不会给任何人发消息；只有「蒸馏」「立刻抽取」「批准模型分析」会调用大模型</span></div>
       <div id="psBody"></div></div>`;
     const body = () => $('#psBody');
-    let personas = [], cat = null, catErr = null, curContact = '', detail = null, analysis = null, curPersona = '', curProfile = '';
+    let personas = [], cat = null, catErr = null, curContact = '', detail = null, analysis = null, curPersona = '', curProfile = '', editing = false;
     let alive = true; WX.onLeave(() => { alive = false; });
 
     // ---------- 数据 ----------
@@ -82,6 +82,7 @@
     // 人设库
     // =====================================================================
     async function tabLib() {
+      editing = false;
       await Promise.all([loadPersonas(), cat ? null : loadCat()]);
       if (!alive || lastTab !== 'lib') return;
       const g = globalSlug();
@@ -126,7 +127,7 @@
           <div class="avatar sm">${esc((p.name || '?').slice(0, 1))}</div>
           <div class="grow"><div class="row"><span class="n ellipsis grow">${esc(p.name)}</span>${p.slug === g ? '<span class="badge green">全局</span>' : ''}</div>
           <div class="s ellipsis">${esc(p.slug)}${p.count ? ' · ' + p.count + ' 条样本发言' : ''}</div></div></div>`).join('') || '<div class="empty">还没有人设，先蒸馏或导入一个</div>';
-        $$('#psList [data-slug]').forEach((el) => el.onclick = () => { curPersona = el.dataset.slug; list(); personaDetail(); });
+        $$('#psList [data-slug]').forEach((el) => el.onclick = () => { if (el.dataset.slug !== curPersona) editing = false; curPersona = el.dataset.slug; list(); personaDetail(); });
       };
       if (!curPersona || !personas.some((p) => p.slug === curPersona)) curPersona = (personas[0] || {}).slug || '';
       list(); personaDetail();
@@ -140,17 +141,38 @@
       if (slug !== curPersona || !$('#psDetail')) return;
       const st = d.stats || {};
       const src = d.group === 'imported' ? '手动导入' : d.group === '(自己·全部会话)' ? '蒸馏自己' : d.group ? (isGroup(d.group) ? '群聊蒸馏' : '私聊蒸馏') : '—';
+      const sampleLines = (d.samples || []).map((x) => typeof x === 'string' ? x : (x.text || JSON.stringify(x)));
+      if (editing) {
+        box.innerHTML = `<div class="stack">
+          <div class="row"><div class="grow"><input class="input" id="edName" value="${esc(d.name)}" style="font-size:16px;font-weight:600"><div class="faint small mono">${esc(d.slug)}（slug 不变，绑定不受影响）</div></div></div>
+          <div class="field"><label>人设正文</label><textarea class="input" id="edText" rows="14" style="font-family:inherit">${esc(d.persona || '')}</textarea>
+            <div class="faint small">手动改正文后，这条人设不再按 layers 自动重渲染；之后的「纠正」会追加到正文末尾。</div></div>
+          <div class="field"><label>说话样例（每行一条，检索式 few-shot 用，最多 40 条）</label><textarea class="input" id="edSamples" rows="6" style="font-family:inherit">${esc(sampleLines.join('\n'))}</textarea></div>
+          <div class="row"><span class="grow"></span><button class="btn" id="edCancel">取消</button><button class="btn primary" id="edSave">保存</button></div></div>`;
+        $('#edCancel').onclick = () => { editing = false; personaDetail(); };
+        $('#edSave').onclick = (e) => busy(e.currentTarget, async () => {
+          const name = $('#edName').value.trim(), persona = $('#edText').value.trim();
+          if (!name) throw new Error('名字不能为空');
+          if (!persona) throw new Error('人设内容不能为空');
+          const r = await A(id, '/api/personas/' + encodeURIComponent(slug) + '/update',
+            {method: 'POST', json: {name, persona, samples: $('#edSamples').value}});
+          if (!r.ok) throw new Error(r.error || '保存失败');
+          toast('已保存', 'ok'); editing = false; curPersona = slug; await loadPersonas(); tabLib();
+        });
+        return;
+      }
       box.innerHTML = `<div class="stack">
         <div class="row"><div class="grow"><h2>${esc(d.name)}</h2><div class="faint small mono">${esc(d.slug)}</div></div>
-          <button class="btn sm danger" id="pDel">删除</button></div>
+          <button class="btn sm" id="pEdit">编辑</button><button class="btn sm danger" id="pDel">删除</button></div>
         <div class="chips"><span class="badge">${src}</span>${st.count && d.group !== 'imported' ? `<span class="badge">${st.count} 条发言</span>` : ''}${st.avg_len ? `<span class="badge">平均 ${esc(st.avg_len)} 字</span>` : ''}
-          <span class="badge">样例 ${(d.samples || []).length} 条</span>${(d.corrections || []).length ? `<span class="badge amber">已纠正 ${d.corrections.length} 次</span>` : ''}</div>
+          <span class="badge">样例 ${(d.samples || []).length} 条</span>${(d.corrections || []).length ? `<span class="badge amber">已纠正 ${d.corrections.length} 次</span>` : ''}${d.edited ? '<span class="badge">手动编辑过</span>' : ''}</div>
         ${(st.top_words || []).length ? `<div class="small muted">高频词：${(st.top_words || []).slice(0, 12).map(esc).join('、')}</div>` : ''}
         <pre class="ps-text">${esc(d.persona || '')}</pre>
-        ${(d.samples || []).length ? `<details class="ps-adv"><summary>说话样例（${d.samples.length}）</summary><div class="ps-samples">${d.samples.slice(0, 200).map((x) => `<div>${esc(typeof x === 'string' ? x : x.text || JSON.stringify(x))}</div>`).join('')}</div></details>` : ''}
+        ${(d.samples || []).length ? `<details class="ps-adv"><summary>说话样例（${d.samples.length}）</summary><div class="ps-samples">${sampleLines.slice(0, 200).map((x) => `<div>${esc(x)}</div>`).join('')}</div></details>` : ''}
         ${(d.corrections || []).length ? `<div class="small"><b>已有纠正：</b>${d.corrections.map(esc).join('；')}</div>` : ''}
         <div class="field"><label>纠正这个人设</label><div class="row"><input class="input" id="corrIn" placeholder="例如：TA 从不用感叹号"><button class="btn" id="corrBtn">加入纠正</button></div>
           <div class="faint small">把纠正并入人设文本，不用重新蒸馏，也不调用模型</div></div></div>`;
+      $('#pEdit').onclick = () => { editing = true; personaDetail(); };
       $('#corrBtn').onclick = (e) => busy(e.currentTarget, async () => {
         const feedback = $('#corrIn').value.trim(); if (!feedback) throw new Error('先写纠正内容');
         await A(id, '/api/personas/' + encodeURIComponent(slug) + '/correct', {method: 'POST', json: {feedback}}); toast('已精修人设', 'ok'); personaDetail();

@@ -526,8 +526,23 @@ async function pageChats(view, id) {
     $('#items').innerHTML = list.map((x) => `<div class="chat-item ${cur && cur.username === x.username ? 'active' : ''}" data-u="${esc(x.username)}">
       <img class="avatar" src="${P('/api/avatar?username=' + encodeURIComponent(x.username))}" onerror="this.style.visibility='hidden'">
       <div class="grow"><div class="row"><span class="n grow ellipsis">${esc(x.name || x.username)}</span><span class="t">${fmtTime(x.last_timestamp)}</span></div>
-      <div class="row"><span class="s grow ellipsis">${esc(x.summary || '')}</span>${x.unread ? `<span class="unread">${x.unread > 99 ? '99+' : x.unread}</span>` : ''}</div></div></div>`).join('') || '<div class="empty">没有会话</div>';
+      <div class="row"><span class="s grow ellipsis">${esc(x.summary || '')}</span>${x.unread ? `<span class="unread">${x.unread > 99 ? '99+' : x.unread}</span>` : ''}</div></div>
+      <button class="greet-btn" data-g="${esc(x.username)}" title="打招呼：可空直接发，或先写想说的内容再生成">👋</button></div>`).join('') || '<div class="empty">没有会话</div>';
     $$('.chat-item').forEach((el) => el.onclick = () => open(sessions.find((x) => x.username === el.dataset.u)));
+    $$('.greet-btn').forEach((el) => el.onclick = (e) => { e.stopPropagation(); greet(sessions.find((x) => x.username === el.dataset.g)); });
+  }
+  async function greet(x) {
+    if (!x) return;
+    const f = await modal({title: `打招呼 · ${esc(x.name || x.username)}`,
+      body: `<p class="muted small">留空就让 AI 按最近聊天和人设生成一句；也可以写你想说的意思，它据此发。</p>
+        <textarea class="input" id="greetHint" rows="3" placeholder="可空。例如：问问周末有没有空"></textarea>`, ok: '发送'});
+    if (!f) return;
+    toast('生成并发送中…');
+    try {
+      const r = await A(id, '/api/greet', {method: 'POST', json: {chat: x.username, hint: (f.greetHint || '').trim()}});
+      toast(r.ok ? (r.verified ? '已确认发送' : '已提交微信') + (r.message ? '：' + String(r.message).slice(0, 30) : '')
+        : '未发送：' + (r.message || r.reason || '失败'), r.ok ? 'ok' : 'err');
+    } catch (e) { toast('打招呼出错：' + e.message, 'err'); }
   }
   $('#q').oninput = drawList;
   function open(x) {

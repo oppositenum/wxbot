@@ -11,6 +11,9 @@ ENV DISPLAY=:0 \
     LANG=zh_CN.UTF-8 \
     LANGUAGE=zh_CN:zh \
     LC_ALL=zh_CN.UTF-8 \
+    XMODIFIERS=@im=fcitx \
+    GTK_IM_MODULE=fcitx \
+    QT_IM_MODULE=fcitx \
     WXBOT_LOCAL=1 \
     WXBOT_BIND=0.0.0.0 \
     WXBOT_XWECHAT_ROOT=/home/wechat/xwechat_files \

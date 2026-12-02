@@ -2443,6 +2443,8 @@ def main():
     humanize.enable_pacing(True)          # 自动发送之间拉开间隔(防风控)
     from core import img_capture
     img_capture.start()                   # 收图秒抢(外部 inotify,独立于机器人开关)
+    from core import media_health
+    media_health.start()                  # 发图管线卡死(status=5)自愈:自动重启微信恢复
     from core import moments
     moments.start_loop()
     from core import sender

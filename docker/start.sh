@@ -36,6 +36,33 @@ if ! pactl list short sinks 2>/dev/null | grep -q "\bvmic\b"; then
   pactl load-module module-remap-source master=vmic.monitor source_name=virtual_mic source_properties=device.description=VirtualMic >/dev/null 2>&1 || true
 fi
 pactl set-default-source virtual_mic >/dev/null 2>&1 || true
+
+# 中文输入:确保 fcitx5 默认启用拼音(新号没有 profile 时写一份;幂等,已有则不动)。
+# 配合镜像里的 fcitx5-frontend-qt5 + IM 环境变量,微信输入框即可 Ctrl+Space 打中文。
+if [ ! -f "$HOME/.config/fcitx5/profile" ]; then
+  mkdir -p "$HOME/.config/fcitx5"
+  cat > "$HOME/.config/fcitx5/profile" <<'FCITX_PROFILE'
+[Groups/0]
+Name=Default
+Default Layout=us
+DefaultIM=pinyin
+
+[Groups/0/Items/0]
+Name=keyboard-us
+Layout=
+
+[Groups/0/Items/1]
+Name=pinyin
+Layout=
+
+[GroupOrder]
+0=Default
+FCITX_PROFILE
+fi
+if [ ! -f "$HOME/.config/fcitx5/config" ]; then
+  mkdir -p "$HOME/.config/fcitx5"
+  printf '[Behavior]\nShareInputState=All\nActiveByDefault=False\n' > "$HOME/.config/fcitx5/config"
+fi
 fcitx5 -d >"$STATE_DIR/input.log" 2>&1 || true
 
 VNC_ARGS=(-display "$DISPLAY" -forever -shared -noxdamage -rfbport 5900)

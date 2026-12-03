@@ -2,6 +2,7 @@
 仅用标准库 urllib，避免额外依赖。配置读 llm_config.json。
 Claude 走 Anthropic Messages；GPT 与 Grok 走 OpenAI 兼容 Chat Completions。
 """
+import contextvars
 import json
 import logging
 import threading
@@ -44,6 +45,51 @@ _DEFAULT_BASE = {
 }
 
 
+def with_model(cfg, provider=None, model=None):
+    """返回 cfg 副本,把主 provider 和/或 model 覆盖掉(按会话覆盖用)。
+    model 写到 creds() 会读的位置:该 provider 有独立中转块(dict)就改块里的 model,
+    否则改扁平字段(claude→model, gpt→gpt_model, grok→grok_model)。只动聊天主模型,
+    不碰 vision/stt/image。"""
+    if provider not in PROVIDERS and not model:
+        return cfg
+    out = dict(cfg)
+    p = provider if provider in PROVIDERS else out.get("provider", "claude")
+    if provider in PROVIDERS:
+        out["provider"] = provider
+    if model:
+        if isinstance(out.get(p), dict):
+            out[p] = {**out[p], "model": model}
+        elif p == "gpt":
+            out["gpt_model"] = model
+        elif p == "grok":
+            out["grok_model"] = model
+        else:
+            out["model"] = model
+    return out
+
+
+# 按会话的聊天模型覆盖:bot._ai_reply/greet 在该会话回复期间 push,chat()/chat_tools()
+# 自动套用;只影响聊天补全,战斗模式等显式 cfg 不受影响(回复路径自己判断不 push)。
+_reply_override = contextvars.ContextVar("reply_model_override", default=None)
+
+
+def push_reply_model(provider=None, model=None):
+    """开始一段「本会话用这个聊天模型」。返回 token,结束时 pop_reply_model(token)。"""
+    if provider not in PROVIDERS and not model:
+        return None
+    return _reply_override.set({"provider": provider if provider in PROVIDERS else None, "model": model or None})
+
+
+def pop_reply_model(token):
+    if token is not None:
+        _reply_override.reset(token)
+
+
+def _apply_reply_override(cfg):
+    ov = _reply_override.get()
+    return with_model(cfg, ov.get("provider"), ov.get("model")) if ov else cfg
+
+
 def _default_model(provider):
     return _DEFAULT_MODELS.get(provider, "gpt-4o")
 
@@ -66,6 +112,8 @@ def creds(cfg, provider):
 
     支持【独立中转】：cfg 里 cfg['claude']/cfg['gpt']/cfg['grok'] 各含 base_url/api_key/model。
     没有独立配置时退回扁平旧字段(单中转)：base_url/api_key/(model 或 gpt_model)。
+    按会话切到 Grok 时，全局往往只配了 GPT/Claude 中转。Grok 块缺密钥就借用已配置中转的
+    地址和密钥，模型仍用本会话指定的 id。
     """
     sub = cfg.get(provider)
     if isinstance(sub, dict) and (sub.get("api_key") or sub.get("base_url")):
@@ -73,6 +121,14 @@ def creds(cfg, provider):
         key = _api_key(sub, provider)
         model = sub.get("model") or _default_model(provider)
         return base, key, model
+    if provider == "grok":
+        for donor_name in ("gpt", "claude"):
+            donor = cfg.get(donor_name)
+            if isinstance(donor, dict) and (donor.get("api_key") or donor.get("base_url")):
+                base = (donor.get("base_url") or cfg.get("base_url") or "").rstrip("/")
+                key = _api_key(donor, "grok")
+                model = cfg.get("grok_model") or _default_model(provider)
+                return base, key, model
     base = (cfg.get("base_url") or "").rstrip("/")
     key = _api_key(cfg, provider)
     if provider == "claude":
@@ -247,7 +303,7 @@ def chat(system, messages, cfg=None):
     """messages: [{"role":"user"/"assistant","content":str}]，返回回复文本。
     provider 决定用 claude / gpt / grok 哪套独立中转(见 creds)。
     主模型是 grok 时：本模型已含一次重试；仍 5xx/超时则再用 GPT 打一轮。"""
-    cfg = cfg or load_cfg()
+    cfg = _apply_reply_override(cfg or load_cfg())   # 按会话模型覆盖(若有)
     provider = cfg.get("provider", "claude")
     try:
         text, truncated = _chat_once(system, messages, cfg, provider)
@@ -285,7 +341,7 @@ def chat_tools(system, messages, tools, dispatch, cfg=None, max_rounds=6):
     GPT/Grok use Chat Completions function calls; Claude uses Messages tool blocks.
     Gateway rejection propagates as a limitation/error, never as another model's reply.
     """
-    cfg = load_cfg() if cfg is None else cfg
+    cfg = _apply_reply_override(load_cfg() if cfg is None else cfg)   # 按会话模型覆盖
     route = route_info(cfg, "tools")
     provider, model = route["provider"], route["model"]
     if provider not in TOOL_PROVIDERS:

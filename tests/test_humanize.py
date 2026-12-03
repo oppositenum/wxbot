@@ -43,13 +43,13 @@ def test_night_factor_boundaries():
 def test_typing_delay_off_by_default():
     assert humanize.typing_delay("嗯", now=DAY) == 0.0
     assert humanize.typing_delay("字" * 500, now=NIGHT) == 0.0
-    humanize.configure({"humanize": {"min": 0.8, "cap": 15, "base": 0.6, "per_char": 0.15, "jitter": 0}})
+    humanize.configure({"humanize": {"enabled": True, "min": 0.8, "cap": 15, "base": 0.6, "per_char": 0.15, "jitter": 0}})
     assert humanize.typing_delay("嗯", now=DAY) >= 0.8
     assert humanize.typing_delay("字" * 500, now=DAY) <= 15
 
 
 def test_typing_delay_night_longer():
-    humanize.configure({"humanize": {"min": 0.5, "cap": 20, "base": 1, "per_char": 0.1,
+    humanize.configure({"humanize": {"enabled": True, "min": 0.5, "cap": 20, "base": 1, "per_char": 0.1,
                                      "jitter": 0, "night_factor": 1.6}})
     with mock.patch("core.humanize.random.uniform", return_value=1.0):
         text = "一段中等长度的测试文本用来对比昼夜"

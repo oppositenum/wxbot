@@ -41,7 +41,7 @@ CHAT = "wxid_friend01"
 # 固定"现在"=某天下午14:00(非夜间静默时段)
 NOW = time.mktime((2026, 9, 9, 14, 0, 0, 0, 0, -1))
 
-RULES = {"include_self": False, "watch": [CHAT], "poll_interval": 5,
+RULES = {"humanize": {"enabled": True}, "include_self": False, "watch": [CHAT], "poll_interval": 5,
          "proactive": {"enabled": True, "private_share_enabled": True},
          "rules": [{"name": "style-reply", "match": {"type": "auto"},
                     "action": {"type": "reply_ai", "persona": "P"}}]}
@@ -70,6 +70,7 @@ bot.humanize.typing_delay = lambda *a, **k: 0
 bot.humanize.night_drop = lambda *a, **k: False
 bot.humanize.send_ready = lambda *a, **k: True
 bot.humanize.wait_gap = lambda: 0.0
+bot.humanize.enable_pacing(True)   # 限速总开关默认关;本测验的是开启时纯媒体批等更久的窗口
 bot.humanize.send_mark = lambda *a, **k: None
 decrypt.run = lambda force=False: None
 schedule.is_scheduled_msg = lambda m, chat=None: bool(
@@ -94,7 +95,6 @@ def run():
     # ---- 1. _settle_for：含文字批=普通去抖;纯媒体批=更长窗 ----
     check("settle-text", bot._settle_for([{"type": 3}, {"type": 1}]) == bot.SETTLE)
     check("settle-media", bot._settle_for([{"type": 3}]) == bot.MEDIA_SETTLE)
-    check("settle-cfg", bot._settle_for([{"type": 3}], {"media_settle": 45}) == 45)
 
     # ---- 2. 纯图片进待回队列并在超时后回复 ----
     msg_store = {"msgs": [

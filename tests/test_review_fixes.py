@@ -157,6 +157,14 @@ class Routes(Isolated):
             with self.assertRaises(RuntimeError):
                 llm.chat("sys", [], dict(self.cfg, provider="grok"))
 
+    def test_session_grok_borrows_configured_gateway_when_grok_block_missing(self):
+        cfg = {"provider": "gpt",
+               "gpt": {"base_url": "https://relay.example/v1", "api_key": "RELAY_KEY", "model": "gpt-main"}}
+        base, key, model = llm.creds(llm.with_model(cfg, "grok", "grok-4.7"), "grok")
+        self.assertEqual(base, "https://relay.example/v1")
+        self.assertEqual(key, "RELAY_KEY")
+        self.assertEqual(model, "grok-4.7")
+
     def test_grok_env_key_and_default_base(self):
         cfg = {"provider": "grok"}
         with patch.dict(os.environ, {"XAI_API_KEY": "ENV_GROK_KEY"}, clear=False):

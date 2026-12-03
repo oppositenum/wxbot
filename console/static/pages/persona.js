@@ -12,6 +12,7 @@
   const PREF_SRC = {user_explicit: '明确偏好 · 对方表达', admin_manual: '明确偏好 · 管理员设置', inferred: '暂定推断'};
   const DEFAULTS = {length: '适中', tone: '温和', emoji: '少量', jokes: '接受', advice: '视情况', followup: '少追问', address: '朋友', language: '中文', dislikes: '无'};
   const CAT = {expression: '观察到的表达习惯（不控制回复）', reception: '有依据的接收偏好', strategy: '可尝试回复策略（弱参考）'};
+  const PROV_L = {claude: 'Claude', gpt: 'GPT', grok: 'Grok'};
   const SW = [
     ['personalization_enabled', '启用表达风格适配', '按下面的交流偏好调整回复长度、语气、表情等', true],
     ['auto_update', '允许自动更新交流偏好', '对方明确说出长期偏好时自动记下（本地规则，不调用模型）；锁定项不会被覆盖', true],
@@ -234,6 +235,12 @@
         ${missing ? `<div class="callout red"><div>绑定的人设「${esc(missing)}」已删除。请另选人设，或选「使用全局人设」后保存即可清除。</div></div>` : ''}
         <section><h3 class="ps-h">角色与开关</h3>
           <div class="field" style="max-width:420px;margin-bottom:6px"><label>角色</label><select class="input" id="cPersona">${personaOpts(missing ? '' : c.persona_id, '使用全局人设（默认）')}</select></div>
+          <div class="field" style="max-width:420px;margin-bottom:6px"><label>大模型（本会话）</label>
+            <div class="row"><select class="input" id="cLlmProv" style="max-width:160px">
+              <option value="">继承全局（${esc((cat.llm || {}).global_provider || '')}${(cat.llm || {}).global_model ? ' · ' + esc(cat.llm.global_model) : ''}）</option>
+              ${((cat.llm || {}).providers || []).map((pr) => `<option value="${esc(pr.id)}" ${(c.llm && c.llm.provider) === pr.id ? 'selected' : ''}>${esc(PROV_L[pr.id] || pr.id)}${pr.model ? ' · ' + esc(pr.model) : ''}</option>`).join('')}
+            </select><input class="input grow" id="cLlmModel" value="${esc((c.llm && c.llm.model) || '')}" placeholder="具体模型 id（留空=用该渠道默认）"></div>
+            <div class="faint small">只改这个会话回复用的大模型；渠道和模型都留空=跟随全局。视觉/语音不受影响。</div></div>
           ${SW.map(([k, t, d, noGroup]) => {
             const on = k === 'agent_enabled' || k === 'skip_closing_replies' ? c[k] !== false : c[k] === true;
             const dis = grp && noGroup;
@@ -264,7 +271,8 @@
       </div>`;
       const save = (patch) => pz('/contact', {contact: u, patch, revision: detail.config.revision});
       $('#cSave').onclick = (e) => busy(e.currentTarget, async () => {
-        const patch = {persona_id: $('#cPersona').value || null};
+        const patch = {persona_id: $('#cPersona').value || null,
+          llm: {provider: $('#cLlmProv').value, model: $('#cLlmModel').value.trim()}};
         $$('[data-sw]').forEach((x) => { if (!x.disabled) patch[x.dataset.sw] = x.checked; });
         await save(patch); toast('已保存', 'ok'); contactDetail();
       });

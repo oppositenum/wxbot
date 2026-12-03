@@ -1228,6 +1228,7 @@ def api_webhooks_deliveries(hook_id):
 HUMANIZE_FIELDS = {
     "pace_other_min": (0, 600, "换人发送最短间隔(秒)"), "pace_other_max": (0, 600, "换人发送最长间隔(秒)"),
     "pace_same_min": (0, 120, "同一人连发最短间隔(秒)"), "pace_same_max": (0, 120, "同一人连发最长间隔(秒)"),
+    "text_settle": (0, 30, "等对方说完再回(文字,秒)"), "media_settle": (0, 120, "纯图/语音等补文字(秒)"),
     "per_char": (0, 2, "每字打字秒数"), "base": (0, 60, "打字基础秒数"), "min": (0, 60, "打字最短秒数"),
     "cap": (0, 120, "打字最长秒数"), "jitter": (0, 1, "打字时间随机浮动比例"),
     "night_start": (0, 23, "深夜开始(点)"), "night_end": (0, 23, "深夜结束(点)"), "night_factor": (0.5, 5, "深夜打字变慢倍数"),
@@ -1249,7 +1250,8 @@ def _humanize_values(rules):
 def api_humanize_get():
     from core import humanize
     rules = botmod.load_rules()
-    return jsonify({"ok": True, "values": _humanize_values(rules),
+    return jsonify({"ok": True, "enabled": bool((rules.get("humanize") or {}).get("enabled", humanize.ENABLED_DEFAULT)),
+                    "values": _humanize_values(rules),
                     "defaults": {k: humanize.DEFAULTS[k] for k in HUMANIZE_FIELDS}})
 
 
@@ -1277,10 +1279,17 @@ def api_humanize_set():
     for a, b in _HUMANIZE_PAIRS:
         if cur[a] > cur[b] and cur[b] > 0:
             return jsonify({"ok": False, "error": f"{HUMANIZE_FIELDS[a][2]}不能大于{HUMANIZE_FIELDS[b][2]}"}), 400
-    rules["humanize"] = {k: v for k, v in cur.items() if v != humanize.DEFAULTS[k]}
+    hz = {k: v for k, v in cur.items() if v != humanize.DEFAULTS[k]}
+    # 总开关:默认关=不限速;显式打开才存 enabled=true
+    enabled = (rules.get("humanize") or {}).get("enabled", humanize.ENABLED_DEFAULT) if body.get("reset") else body.get("enabled")
+    if enabled is None:
+        enabled = (rules.get("humanize") or {}).get("enabled", humanize.ENABLED_DEFAULT)
+    if enabled:
+        hz["enabled"] = True
+    rules["humanize"] = hz
     botmod.save_rules(rules)
-    humanize.configure(rules)          # 发送间隔立刻生效(机器人每轮也会重新读)
-    return jsonify({"ok": True, "values": _humanize_values(rules)})
+    humanize.configure(rules)          # 发送节奏立刻生效(机器人每轮也会重新读)
+    return jsonify({"ok": True, "enabled": bool(enabled), "values": _humanize_values(rules)})
 
 
 # ---------------- AI 语音通话(实验) ----------------
@@ -2440,7 +2449,7 @@ def index():
 def main():
     config.ensure_dirs()
     from core import humanize
-    humanize.enable_pacing(True)          # 自动发送之间拉开间隔(防风控)
+    humanize.configure(botmod.load_rules())   # 发送节奏按后台配置(总开关默认关=不限速)
     from core import img_capture
     img_capture.start()                   # 收图秒抢(外部 inotify,独立于机器人开关)
     from core import media_health

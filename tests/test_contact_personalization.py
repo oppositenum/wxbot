@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import config
-from core import personalization as p, account_session as sessions, bot, memory, media_read, messages, distill
+from core import personalization as p, account_session as sessions, bot, memory, media_read, messages, distill, llm
 from core.voice_text import from_packed
 
 
@@ -462,6 +462,31 @@ class Entries(Isolated):
         self.assertNotIn('用词轮换',system)
         self.assertNotIn('本轮禁止原样再用',system)
 
+    def test_scene_adult_persona_keeps_adult_mode_when_asked(self):
+        role = {'name': '带场景成人', 'persona': '日常模式默认温柔。成人模式：dirty talk，直接写。', 'samples': []}
+        captured = []
+        history = [msg(1, '今晚吃什么', is_self=True, sender='account-A')]
+        with patch('core.llm.chat', side_effect=lambda s, m, **k: captured.append(s) or 'mock'), \
+                patch('core.bot._sender_name', return_value='对方'), patch('core.memory.select_memories', return_value=[]), \
+                patch('core.agent.agent_config', return_value={'enabled': False}):
+            bot._ai_reply(role, 'friend-A', msg(2, text='你不浪一点吗'), history, self.rules)
+        system = captured[0]
+        self.assertIn('当前已进入该角色的成人模式', system)
+        self.assertIn('用词轮换', system)
+        self.assertNotIn('闲聊通常一两句', system)
+
+    def test_scene_adult_persona_stays_daily_on_ordinary_chat(self):
+        role = {'name': '带场景成人', 'persona': '日常模式默认温柔。成人模式：dirty talk，直接写。', 'samples': []}
+        captured = []
+        with patch('core.llm.chat', side_effect=lambda s, m, **k: captured.append(s) or 'mock'), \
+                patch('core.bot._sender_name', return_value='对方'), patch('core.memory.select_memories', return_value=[]), \
+                patch('core.agent.agent_config', return_value={'enabled': False}):
+            bot._ai_reply(role, 'friend-A', msg(text='今晚吃什么'), [], self.rules)
+        system = captured[0]
+        self.assertIn('闲聊通常一两句', system)
+        self.assertNotIn('当前已进入该角色的成人模式', system)
+        self.assertNotIn('用词轮换', system)
+
     def test_greet_with_hint_asks_model_to_rewrite_admin_text(self):
         captured=[]
         def chat(system, history, **k):
@@ -482,6 +507,48 @@ class Entries(Isolated):
         self.assertIn('不是对方刚说的', last)
         self.assertIn('第一人称', system)
         self.assertIn('禁止当成对方发言来回答', last)
+
+    def test_greet_keeps_scene_adult_mode_from_recent_chat(self):
+        role = {'name': '带场景成人', 'persona': '日常模式默认温柔。成人模式：dirty talk，直接写。', 'samples': []}
+        history = [msg(1, '你不浪一点吗', sender='friend-A'),
+                   msg(2, '今晚多陪我一会儿', is_self=True, sender='account-A')]
+        captured = []
+        with patch('core.llm.chat', side_effect=lambda s, m, **k: captured.append(s) or '靠近点'), \
+                patch('core.llm.available', return_value=True), \
+                patch('core.bot._sender_name', return_value='对方'), \
+                patch('core.personalization.resolve_persona', return_value={'persona': role, 'persona_id': '带场景成人', 'error': ''}), \
+                patch('core.sender.send_text', lambda *a, **kw: {'ok': True, 'status': 'confirmed'}), \
+                patch('core.bot.send_name_for', return_value='对方'), \
+                patch('core.messages.get_messages', return_value=history), \
+                patch('core.conversation_state.ticket', return_value={'ok': True}), \
+                patch('core.conversation_state.allowed', return_value=True), \
+                patch('core.humanize.typing_delay', return_value=0):
+            bot.greet('friend-A', '')
+        self.assertIn('成人模式', captured[0])
+        self.assertIn('用词轮换', captured[0])
+        self.assertNotIn('1~2句口语', captured[0])
+
+    def test_greet_pushes_contact_llm_override(self):
+        seen = []
+        real_get = p.get
+        def get_with_llm(contact):
+            data = real_get(contact)
+            if contact == 'friend-A':
+                data = dict(data, llm={'provider': 'grok', 'model': 'grok-4.7'})
+            return data
+        with patch('core.llm.chat', side_effect=lambda *a, **k: seen.append(llm._reply_override.get()) or '在'), \
+                patch('core.llm.available', return_value=True), \
+                patch('core.bot._sender_name', return_value='对方'), \
+                patch('core.bot.personalization.get', side_effect=get_with_llm), \
+                patch('core.sender.send_text', lambda *a, **kw: {'ok': True, 'status': 'confirmed'}), \
+                patch('core.bot.send_name_for', return_value='对方'), \
+                patch('core.messages.get_messages', return_value=[]), \
+                patch('core.conversation_state.ticket', return_value={'ok': True}), \
+                patch('core.conversation_state.allowed', return_value=True), \
+                patch('core.humanize.typing_delay', return_value=0):
+            bot.greet('friend-A', '')
+        self.assertEqual(seen[0], {'provider': 'grok', 'model': 'grok-4.7'})
+        self.assertIsNone(llm._reply_override.get())
 
     def test_greet_repeat_parses_natural_counts_and_sends_that_many(self):
         self.assertEqual(bot.greet_repeat('继续发2-3次')[0], 3)

@@ -93,7 +93,7 @@ def _default():
     return dict(persona_id=None, personalization_enabled=False, auto_update=False,
                 conversation_control_enabled=False, agent_enabled=True,
                 skip_closing_replies=True, shared_sessions=False,
-                preferences={}, revision=0)
+                llm=None, preferences={}, revision=0)
 
 
 def _get(con, contact):
@@ -227,7 +227,7 @@ def update(contact, patch, revision):
     _id(contact)
     if set(patch) - {'persona_id', 'personalization_enabled', 'auto_update',
                      'conversation_control_enabled', 'agent_enabled',
-                     'skip_closing_replies', 'shared_sessions', 'preferences',
+                     'skip_closing_replies', 'shared_sessions', 'llm', 'preferences',
                      '_persona_ready'}:
         raise ValueError('未知设置字段')
     with _db(True) as con:
@@ -247,6 +247,17 @@ def update(contact, patch, revision):
                 elif not isinstance(v, bool):
                     raise ValueError('开关必须是布尔值')
                 data[key] = v
+        if 'llm' in patch:                       # 本会话大模型覆盖:{provider, model} 或 None/空=继承全局
+            ov = patch['llm'] or {}
+            if not isinstance(ov, dict):
+                raise ValueError('llm 必须是对象')
+            prov = (ov.get('provider') or '').strip()
+            model = (ov.get('model') or '').strip()
+            if prov and prov not in ('claude', 'gpt', 'grok'):
+                raise ValueError('渠道只能是 claude/gpt/grok')
+            if len(model) > 100:
+                raise ValueError('模型 id 过长')
+            data['llm'] = {'provider': prov, 'model': model} if (prov or model) else None
         if data.get('shared_sessions') and contact.endswith('@chatroom'):
             raise ValueError('群聊不支持会话共享')
         configured = set(data.get('configured_features', []))

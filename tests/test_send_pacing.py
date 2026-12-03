@@ -33,10 +33,17 @@ class Pacing(unittest.TestCase):
         self.assertEqual(self.slept, [])
 
     def test_configurable_from_rules(self):
-        humanize.configure({"humanize": {"pace_other_min": 5, "pace_other_max": 5}})
+        # 新行为:总开关 enabled 打开后,pace 才按配置生效
+        humanize.configure({"humanize": {"enabled": True, "pace_other_min": 5, "pace_other_max": 5}})
         self.addCleanup(humanize._reset_for_test)
         self.pace("a")
         self.assertEqual(self.pace("b"), 5.0)
+
+    def test_disabled_by_default_no_pacing(self):
+        humanize.configure({"humanize": {"pace_other_min": 5, "pace_other_max": 5}})   # 没 enabled
+        self.addCleanup(humanize._reset_for_test)
+        self.pace("a")
+        self.assertEqual(self.pace("b"), 0.0)   # 默认不限速
 
 
 class VoiceRate(unittest.TestCase):

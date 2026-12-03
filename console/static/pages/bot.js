@@ -8,7 +8,7 @@
   const INTERVALS = {'30m': '每 30 分钟', '1h': '每 1 小时', '2h': '每 2 小时', '3h': '每 3 小时'};
   const CRON2INT = {'*/30 * * * *': '30m', '0 * * * *': '1h', '0 */2 * * *': '2h', '0 */3 * * *': '3h'};
   const SCOPE = {legacy_search: '界面搜索发送（文字 + 图片）', private_text: '仅私聊文字', unknown: '未知'};
-  const TABS = [['watch', '监听'], ['proactive', '主动与问候'], ['follow', '跟发'], ['push', '推送'], ['admins', '管理员'], ['context', '上下文与画像']];
+  const TABS = [['watch', '监听'], ['proactive', '主动与问候'], ['follow', '跟发'], ['pace', '发送节奏'], ['push', '推送'], ['admins', '管理员'], ['context', '上下文与画像']];
   let lastTab = 'watch';
 
   const ago = (ts) => {
@@ -67,12 +67,13 @@
       `<button class="btn" id="greetNow">👋 打招呼</button><button class="btn" id="resetTop">清理上下文</button>`);
     view.innerHTML = '<div class="page"><div class="empty"><span class="spinner" style="margin:auto"></span></div></div>';
 
-    let bot, contacts, groups, sessions, follow, push, greet, access;
+    let bot, contacts, groups, sessions, follow, push, greet, access, hz;
     try {
-      [bot, contacts, groups, sessions, follow, push, greet, access] = await Promise.all([
+      [bot, contacts, groups, sessions, follow, push, greet, access, hz] = await Promise.all([
         A(id, '/api/bot'), A(id, '/api/contacts').catch(() => []), A(id, '/api/groups').catch(() => []),
         A(id, '/api/sessions').catch(() => []), A(id, '/api/bot/follow'), A(id, '/api/bot/push'),
-        A(id, '/api/greeting').catch(() => ({tasks: []})), A(id, '/api/admin/access').catch(() => ({}))]);
+        A(id, '/api/greeting').catch(() => ({tasks: []})), A(id, '/api/admin/access').catch(() => ({})),
+        A(id, '/api/bot/humanize').catch(() => ({enabled: false, values: {}}))]);
     } catch (e) { view.innerHTML = `<div class="page"><div class="callout red">读不到机器人状态：${esc(e.message)}</div></div>`; return; }
     if (!Array.isArray(contacts)) contacts = [];
     if (!Array.isArray(groups)) groups = [];
@@ -161,6 +162,27 @@
           <div class="field" style="max-width:260px"><label>连续相同几次触发（N ≥ 2）</label><input class="input" type="number" min="2" id="fThr" value="${follow.threshold || 3}"></div>
           <div class="bot-sub">开启跟发的群</div><div id="fList"></div>
           ${saveBar('follow', '保存跟发')}
+        </section>
+
+        <section data-pane="pace" hidden>
+          <p class="bot-intro">自动回复的「拟人化节流」。<b>默认关 = 不限速</b>，回复最快。打开后按下面的值拉开发送间隔、模拟打字，更像真人、防风控（秒回像机器人容易被封）。关着时下面的值不生效。</p>
+          ${sw('hzOn', '开启发送节奏（防风控）', '关 = 不限速、最快回复；开 = 按下面配置拉间隔、模拟打字。', hz.enabled === true)}
+          <div class="grid cols-3 bot-nums">
+            <div class="field"><label>换人发送间隔·最短（秒）</label><input class="input" type="number" min="0" max="600" id="hzPoMin" value="${(hz.values || {}).pace_other_min ?? 0}"></div>
+            <div class="field"><label>换人发送间隔·最长（秒）</label><input class="input" type="number" min="0" max="600" id="hzPoMax" value="${(hz.values || {}).pace_other_max ?? 0}"></div>
+            <div class="field"><label>同一人连发间隔·最短（秒）</label><input class="input" type="number" min="0" max="120" id="hzPsMin" value="${(hz.values || {}).pace_same_min ?? 0}"></div>
+            <div class="field"><label>同一人连发间隔·最长（秒）</label><input class="input" type="number" min="0" max="120" id="hzPsMax" value="${(hz.values || {}).pace_same_max ?? 0}"></div>
+            <div class="field"><label>等对方说完再回·文字（秒）</label><input class="input" type="number" min="0" max="30" id="hzTs" value="${(hz.values || {}).text_settle ?? 5}"></div>
+            <div class="field"><label>纯图/语音等补文字（秒）</label><input class="input" type="number" min="0" max="120" id="hzMs" value="${(hz.values || {}).media_settle ?? 30}"></div>
+          </div>
+          <details class="bot-more"><summary>打字延迟（高级）</summary>
+            <div class="grid cols-3 bot-nums">
+              <div class="field"><label>每字秒数</label><input class="input" type="number" min="0" max="2" step="0.01" id="hzPc" value="${(hz.values || {}).per_char ?? 0}"></div>
+              <div class="field"><label>打字基础秒数</label><input class="input" type="number" min="0" max="60" step="0.1" id="hzBase" value="${(hz.values || {}).base ?? 0}"></div>
+              <div class="field"><label>打字最长秒数</label><input class="input" type="number" min="0" max="120" step="0.5" id="hzCap" value="${(hz.values || {}).cap ?? 0}"></div>
+            </div>
+            <div class="faint small" style="margin-top:6px">打字延迟 = 基础 + 每字×字数，封顶「最长」。都留 0 = 不模拟打字。</div></details>
+          ${saveBar('pace', '保存发送节奏')}
         </section>
 
         <section data-pane="push" hidden>
@@ -347,6 +369,15 @@
     save('follow', async () => {
       const r = await A(id, '/api/bot/follow', {method: 'POST', json: {groups: fl.get(), threshold: Math.max(2, parseInt($('#fThr').value, 10) || 3)}});
       follow = {groups: r.groups, threshold: r.threshold}; $('#fThr').value = r.threshold;
+    });
+
+    save('pace', async () => {
+      const n = (id2) => +(($('#' + id2) || {}).value || 0);
+      const r = await A(id, '/api/bot/humanize', {method: 'POST', json: {enabled: $('#hzOn').checked, values: {
+        pace_other_min: n('hzPoMin'), pace_other_max: n('hzPoMax'), pace_same_min: n('hzPsMin'), pace_same_max: n('hzPsMax'),
+        text_settle: n('hzTs'), media_settle: n('hzMs'), per_char: n('hzPc'), base: n('hzBase'), cap: n('hzCap')}}});
+      if (r.ok === false) throw new Error(r.error || '保存失败');
+      hz = {enabled: r.enabled, values: r.values};
     });
 
     // 推送

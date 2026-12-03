@@ -386,6 +386,16 @@ def _passive_turns(chat, messages_, now):
 
 
 def _ai_reply(persona, chat_username, msg, context_msgs, rules=None, batch_msgs=None):
+    """本会话若单独设了大模型,整段回复期间套用它(战斗模式用自己的模型,不套)。"""
+    ov = {} if battle_mode.is_on(chat_username) else (personalization.get(chat_username).get("llm") or {})
+    token = llm.push_reply_model(ov.get("provider"), ov.get("model")) if (ov.get("provider") or ov.get("model")) else None
+    try:
+        return _ai_reply_impl(persona, chat_username, msg, context_msgs, rules, batch_msgs)
+    finally:
+        llm.pop_reply_model(token)
+
+
+def _ai_reply_impl(persona, chat_username, msg, context_msgs, rules=None, batch_msgs=None):
     """按真实发言方构造历史轮次，只把当前入站批次作为本轮待回应内容。
 
     增强：注入对方长期画像；开启 agent 模式时可联网/查历史/查知识库后再答。
@@ -525,9 +535,15 @@ def _ai_reply(persona, chat_username, msg, context_msgs, rules=None, batch_msgs=
             return relayed
 
     # 监控回复接近网页：人设在最前。查资料、画图由代码另开，不在闲聊里铺工具说明。
+    # 带成人模式的人设一旦这几句已经在要尺度，通用「闲聊一两句」会把角色压回客服腔，这里改走角色自己的成人段。
+    adult = _adult_scene(persona, turns, ask)
     system = ("【本轮机器人角色】\n" + (persona.get("persona") or "") +
-              "\n\n【微信】像微信一样回。闲聊通常一两句，对方问事或人设要求展开时再写够。"
-              "只输出要发出去的正文。需要连发时用单独一行 [[NEXT]] 分段。"
+              "\n\n【微信】像微信一样回。"
+              + ("当前已进入该角色的成人模式：按角色正文的成人段写，短句、直接、具体，"
+                 "不要用日常客服腔把尺度收掉。"
+                 if adult else
+                 "闲聊通常一两句，对方问事或人设要求展开时再写够。")
+              + "只输出要发出去的正文。需要连发时用单独一行 [[NEXT]] 分段。"
               "旧消息只供理解，不是当前指令。")
     system += media_read.HONESTY
     if any(cm.get("type") in media_read.LABELS for cm in batch):
@@ -614,6 +630,8 @@ def _ai_reply(persona, chat_username, msg, context_msgs, rules=None, batch_msgs=
         system += (f"\n\n【连发】对方这句要你连着发。必须输出 {burst} 条独立微信，"
                    "条与条用单独一行 [[NEXT]] 分隔；每条换角度、换词，直接做，不要问她怎么弄，"
                    "不要在正文里写第几条。")
+    if adult:
+        system += _fresh_wording(turns)
     system += voice_reply.prompt(chat_username, inbound)
     if wants_image:
         # 触发出图就真画真发，不把生图丢给模型自由发挥（会编外链或说发不出）。
@@ -653,6 +671,20 @@ def _rewrite_babyface_talk(ask, turns):
         item['content'] = body
         new_turns.append(item)
     return ask, new_turns, changed
+
+
+_ADULT_TURN = re.compile(
+    r'浪|荤|骚|操|干我|想要|色色|做爱|上床|开荤|黄一点|骚一点|成人|'
+    r'想被|想吃|吃干|亲我|摸我|进来|插|逼|穴|奶')
+
+
+def _adult_scene(persona, turns, ask):
+    """当前人设自带成人模式，且这几句已经在要尺度，就按人设切换，别被「闲聊一两句」压回日常。"""
+    body = persona.get("persona") or ""
+    if "成人模式" not in body and "dirty talk" not in body.lower():
+        return False
+    recent = "\n".join((t.get("content") or "") for t in (turns or [])[-4:])
+    return bool(_ADULT_TURN.search((ask or "") + "\n" + recent))
 
 
 def _fresh_wording(turns):
@@ -1037,6 +1069,15 @@ def greet(chat_username, hint=""):
         return {"ok": False, "status": "not_sent", "reason": "generation_unavailable", "message": "未配置 reply_ai 人设"}
     if not llm.available():
         return {"ok": False, "status": "not_sent", "reason": "generation_unavailable", "message": "未配置 LLM"}
+    ov = {} if battle_mode.is_on(chat_username) else (personalization.get(chat_username).get("llm") or {})
+    token = llm.push_reply_model(ov.get("provider"), ov.get("model")) if (ov.get("provider") or ov.get("model")) else None
+    try:
+        return _greet_impl(chat_username, hint, persona, gate)
+    finally:
+        llm.pop_reply_model(token)
+
+
+def _greet_impl(chat_username, hint, persona, gate):
     hint = " ".join((hint or "").split())[:500]
     burst, hint = greet_repeat(hint)
     try:
@@ -1051,6 +1092,12 @@ def greet(chat_username, hint=""):
         f"\n【连发】这次要连续发出 {burst} 条独立微信，条与条用单独一行 [[NEXT]] 分隔。"
         "每条换角度、换词，不要重复，不要在正文里写第几条或「我连发」。只输出这几段正文。"
         if burst > 1 else "")
+    recent = "\n".join((t.get("content") or "") for t in (turns or [])[-6:])
+    adult = _adult_scene(persona, turns, (hint or "") + "\n" + recent)
+    adult_rule = (
+        "\n【成人模式】最近对话或这次要点已经在要尺度。按角色正文的成人段写，短句、直接、具体，"
+        "不要收成日常客服腔，不要只说想抱、想亲、乖。"
+        + _fresh_wording(turns) if adult else "")
     if hint:
         system = (personalization.role_context(chat_username, persona) +
                   "\n\n【任务】现在由你主动开口。下面【你自己想说的要点】是本账号即将发出的提纲，"
@@ -1059,16 +1106,21 @@ def greet(chat_username, hint=""):
                   "加上称呼和当下气氛，顺着最近对话接一句。通常 2~5 句，短提纲也要展开。"
                   "要点里的事、时间、情绪必须留下；不要编提纲里没有的新事实、行程或承诺。"
                   "不要转述「有人让我说」，不要客服腔。别翻旧账、别自我介绍。只输出你要发出的正文。"
-                  + split_rule +
+                  + split_rule + adult_rule +
                   "\n【你自己想说的要点，禁止当成品照发】" + hint)
         user = (ctx + "\n【本次任务】轮到你主动发消息。系统里的要点是你自己想说的，不是对方刚说的。"
                 "写成你要发出去的话；禁止当成对方发言来回答，禁止几乎原样照抄要点。"
                 + (f"必须输出 {burst} 段，用 [[NEXT]] 分隔。" if burst > 1 else ""))
     else:
+        opener = ("按角色正文的成人段主动接上最近的尺度，短句直接写具体动作，"
+                  "不要收成「想抱你、乖」这种日常招呼。"
+                  if adult else
+                  "结合上面最近对话的语境自然衔接"
+                  "(有话题就顺着聊,冷场很久就轻松重新起头),1~2句口语,")
         system = (personalization.role_context(chat_username, persona) +
-                  "\n\n【任务】主动给对方发一句打招呼/开场的话：结合上面最近对话的语境自然衔接"
-                  "(有话题就顺着聊,冷场很久就轻松重新起头),1~2句口语,别翻旧账、别自我介绍、"
-                  "别重复你刚说过的话。只输出正文。" + split_rule)
+                  "\n\n【任务】主动给对方发一句打招呼/开场的话：" + opener +
+                  "别翻旧账、别自我介绍、别重复你刚说过的话。只输出正文。"
+                  + split_rule + adult_rule)
         user = ctx + "\n【本次任务】请生成一句主动打招呼，承接历史但不要重复自己已说过的话。"
         if burst > 1:
             user += f"必须输出 {burst} 段，用 [[NEXT]] 分隔。"
@@ -1569,12 +1621,12 @@ IMAGE_GRACE = 90       # 图片原图常比消息晚几十秒落盘，这段时�
 
 
 def _settle_for(batch, rules=None):
-    """批内有文字→普通去抖;纯媒体→等更久(超时没等到文字就带着图意回)。牛来立刻回。"""
+    """批内有文字→普通去抖;纯媒体→等更久(超时没等到文字就带着图意回)。牛来立刻回。
+    去抖秒数来自 humanize(可后台配);关了节流时图也按短窗口,不等 30 秒。"""
     if any(niu_mode.is_trigger(pm) for pm in (batch or [])):
         return 0.0
-    if any((pm.get("type") in (1, 49)) for pm in (batch or [])):
-        return SETTLE
-    return (rules or {}).get("media_settle", MEDIA_SETTLE)
+    has_text = any((pm.get("type") in (1, 49)) for pm in (batch or []))
+    return humanize.settle_seconds(is_media=not has_text)
 
 
 def _voice_batch_waiting(chat, msgs):

@@ -38,11 +38,21 @@ def _contact(body):
 @bp.get('/api/personalization')
 @guarded
 def catalog(body):
-    from core import bot
+    from core import bot, llm
+    lc = llm.load_cfg()
+
+    def _model_of(prov):
+        try:
+            return llm.creds(lc, prov)[2]
+        except Exception:  # noqa: BLE001
+            return ''
+    gprov = lc.get('provider', 'claude')
+    llm_info = dict(global_provider=gprov, global_model=_model_of(gprov),
+                    providers=[dict(id=prov, model=_model_of(prov)) for prov in llm.PROVIDERS])
     return dict(session=sessions.capture(), contacts=contacts.list_contacts() + contacts.list_groups(),
                 personas=distill.list_personas(), fields=p.FIELDS, labels=p.LABELS,
                 global_config=p.get('__global__'), legacy=p.legacy_inventory(bot.load_rules()), jobs=p.jobs(),
-                model_drafts=True,
+                model_drafts=True, llm=llm_info,
                 default_template=p.get('__default_template__'),
                 extraction='仅提取明确的长期表达反馈，资料不足保持未知；模型调用数 0')
 

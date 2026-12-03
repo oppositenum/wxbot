@@ -682,10 +682,25 @@ async function pageChats(view, id) {
     else body = linkify(m.content || `[${m.type_name || m.type}]`);
     if (m.refer) body += `<div class="refer">${esc((m.refer.displayname ? m.refer.displayname + '：' : '') + (m.refer.content || ''))}</div>`;
     const who = cur.is_group && !m.is_self ? `<div class="who">${esc(m.sender_name || m.sender)}</div>` : '';
-    const canQuote = (acct(id).direct || {}).quote && m.local_id && m.type !== 10000;
+    const d = acct(id).direct || {};
+    const canQuote = d.quote && m.local_id && m.type !== 10000;
+    // 撤回:自己发的、2 分钟内、底层直发支持撤回(文件传输助手不支持,后端会兜底报错)
+    const canRevoke = d.revoke && m.is_self && m.local_id && m.type !== 10000
+      && (Math.floor(Date.now() / 1000) - (m.create_time || 0) < 120);
+    const tools = (canQuote ? `<button class="btn ghost sm" data-q="${m.local_id}" title="引用回复">↩</button>` : '')
+      + (canRevoke ? `<button class="btn ghost sm" data-rev="${m.local_id}" title="撤回（2分钟内）">⟲</button>` : '');
     return `<div class="msg ${m.is_self ? 'self' : ''}">${m.is_self ? '' : `<img class="avatar sm" src="${P('/api/avatar?username=' + encodeURIComponent(m.sender || cur.username))}" onerror="this.style.visibility='hidden'">`}
       <div>${who}<div class="bubble">${body}</div></div>
-      ${canQuote ? `<div class="msg-tools"><button class="btn ghost sm" data-q="${m.local_id}" title="引用回复">↩</button></div>` : ''}</div>`;
+      ${tools ? `<div class="msg-tools">${tools}</div>` : ''}</div>`;
+  }
+  async function revokeMsg(localId, btn) {
+    if (!cur) return;
+    if (!await modal({title: '撤回这条消息？', body: '<p class="muted small">底层撤回，仅对 2 分钟内发出的消息有效；文件传输助手不支持。</p>', ok: '撤回', danger: true})) return;
+    busy(btn, async () => {
+      const r = await A(id, '/api/direct/revoke', {method: 'POST', json: {chat: cur.username, local_id: Number(localId)}});
+      if (r.ok === false) throw new Error(r.error || r.message || '撤回失败');
+      toast('已撤回', 'ok'); loadMsgs(false); setTimeout(() => loadMsgs(false), 1200);
+    });
   }
   async function loadMsgs(force) {
     if (!cur) return; const u = cur.username;
@@ -698,6 +713,7 @@ async function pageChats(view, id) {
     for (const m of ms) { if (m.create_time - last > 300) h += `<div class="time-sep">${fmtTime(m.create_time)}</div>`; last = m.create_time; h += renderMsg(m); }
     box.innerHTML = h || '<div class="empty">没有消息</div>';
     $$('[data-q]', box).forEach((b) => b.onclick = () => { const m = ms.find((x) => String(x.local_id) === b.dataset.q); quote = m; drawQuote(); $('#text').focus(); });
+    $$('[data-rev]', box).forEach((b) => b.onclick = () => revokeMsg(b.dataset.rev, b));
     if (atBottom) box.scrollTop = box.scrollHeight;
   }
   function drawQuote() {

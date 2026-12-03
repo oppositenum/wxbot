@@ -39,7 +39,13 @@ DEFAULTS = {
     "pace_other_max": 45.0,
     "pace_same_min": 2.0,
     "pace_same_max": 5.0,
+    # 去抖窗口基础秒数(等对方说完再回):文字批 / 纯图语音批。可配,受总开关影响。
+    "text_settle": 5.0,
+    "media_settle": 30.0,
 }
+
+# 总开关:默认关=不限速(pace/打字/长去抖全不生效),回复最快。后台打开才按上面的值防风控。
+ENABLED_DEFAULT = False
 
 # 允许 rules 覆盖的运行时配置(load 时刷新)
 _cfg = dict(DEFAULTS)
@@ -57,10 +63,23 @@ def configure(rules):
     merged = dict(DEFAULTS)
     over = (rules or {}).get("humanize") or {}
     for k, v in over.items():
-        if k in merged and isinstance(v, (int, float)):
+        if k in merged and isinstance(v, (int, float)) and not isinstance(v, bool):
             merged[k] = v
     _cfg = merged
+    # 总开关:config 里显式 enabled=true 才限速;没配=不限速(最快)。
+    _pacing["on"] = bool(over.get("enabled", ENABLED_DEFAULT))
     return _cfg
+
+
+def pacing_on():
+    return _pacing["on"]
+
+
+def settle_seconds(is_media):
+    """这批去抖等待的基础秒数:不限速时图也按文字的短窗口,免得等 30 秒。"""
+    if is_media and _pacing["on"]:
+        return _cfg["media_settle"]
+    return _cfg["text_settle"]
 
 
 def _now_hour(now=None):
@@ -87,6 +106,8 @@ def night_factor(now=None):
 
 def typing_delay(text, chat=None, now=None):
     """按字数模拟真人敲字所需秒数。cap<=0 表示不延迟。"""
+    if not _pacing["on"]:
+        return 0.0
     if _cfg["cap"] <= 0 and _cfg["min"] <= 0:
         return 0.0
     n = len((text or "").strip())
@@ -102,7 +123,9 @@ def typing_delay(text, chat=None, now=None):
 
 
 def settle_factor():
-    """去抖窗口的随机倍数(每批取一次并缓存,避免逐轮跳变)。"""
+    """去抖窗口的随机倍数(每批取一次并缓存,避免逐轮跳变)。不限速时固定 1.0。"""
+    if not _pacing["on"]:
+        return 1.0
     return random.uniform(_cfg["settle_min"], _cfg["settle_max"])
 
 

@@ -274,15 +274,22 @@ class ConsoleTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue((await r.json())["ok"])
             self.assertEqual([a["label"] for a in self.c.load_registry()["accounts"] if a["id"] == d["id"]], [v])
 
-    async def test_removing_adopted_container_only_unregisters(self):
+    async def test_removing_adopted_container_deletes_container_and_its_volumes(self):
         await self.c.adopt()
         cl = await self.client()
         await cl.post("/api/console/login", json={"username": "admin", "password": "pw"})
         acct = [a for a in self.c.load_registry()["accounts"] if a["container"] == "wxbot-second"][0]
+        self.fd.cs["wxbot-second"] = {**self.fd.cs["wxbot-second"], "Mounts": [
+            {"Type": "volume", "Name": "wxbot-second-home", "Destination": "/home/wechat"},
+            {"Type": "bind", "Name": "", "Destination": "/app/accounts"},
+        ]}
         r = await cl.delete(f"/api/console/accounts/{acct['id']}?purge=1")
         self.assertTrue((await r.json())["ok"])
-        self.assertEqual(self.fd.deleted, [])
+        self.assertIn("/containers/wxbot-second", self.fd.deleted)
+        self.assertIn("/volumes/wxbot-second-home", self.fd.deleted)
+        self.assertFalse(any(p.startswith("/volumes/") and not p.endswith("-home") for p in self.fd.deleted))
         self.assertIn("wxbot-second", self.c.load_registry()["ignored"])
+        self.assertNotIn("wxbot-second", [a["container"] for a in self.c.load_registry()["accounts"]])
 
 
 if __name__ == "__main__":

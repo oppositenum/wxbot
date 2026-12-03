@@ -707,21 +707,40 @@ async def api_update(request):
     return web.json_response({"ok": False, "error": "没有这个账号"}, status=404)
 
 
+async def _volume_names(acct):
+    """这个微信自己的数据卷。控制台创建的号卷名固定;纳入进来的旧容器按实际挂载,避免误删别的卷。"""
+    name = acct["container"]
+    if acct.get("managed"):
+        return [f"{name}-home", f"{name}-data"]
+    try:
+        info = await docker.inspect(name)
+    except DockerError as e:
+        if e.status == 404:
+            return []
+        raise
+    return [m["Name"] for m in (info.get("Mounts") or [])
+            if m.get("Type") == "volume" and m.get("Name")]
+
+
+async def _remove_container(acct, purge):
+    """删掉这个微信的容器。purge 时再删它的数据卷。容器已经不在时视为删完。"""
+    volumes = await _volume_names(acct) if purge else []
+    await docker.req("DELETE", f"/containers/{acct['container']}", params={"force": "1"}, ok=(204, 404))
+    for v in dict.fromkeys(volumes):
+        await docker.req("DELETE", f"/volumes/{v}", ok=(204, 404))
+
+
 async def api_delete(request):
-    """移出控制台。控制台创建的容器同时删除容器;purge=1 再删数据卷(微信登录、聊天记录、密钥全部清掉)。
-    纳入进来的旧容器只移出列表,不动容器本身。"""
+    """从控制台删除这个微信,并删掉它的容器。purge=1 再删数据卷(登录状态、聊天记录、密钥全部清掉)。
+    容器已经不存在时只移出列表。"""
     acct = find(request.match_info["id"])
     if not acct:
         return web.json_response({"ok": False, "error": "没有这个账号"}, status=404)
     purge = request.query.get("purge") == "1"
-    if acct.get("managed"):
-        try:
-            await docker.req("DELETE", f"/containers/{acct['container']}", params={"force": "1"}, ok=(204, 404))
-            if purge:
-                for v in (f"{acct['container']}-home", f"{acct['container']}-data"):
-                    await docker.req("DELETE", f"/volumes/{v}", ok=(204, 404))
-        except DockerError as e:
-            return web.json_response({"ok": False, "error": e.message}, status=500)
+    try:
+        await _remove_container(acct, purge)
+    except DockerError as e:
+        return web.json_response({"ok": False, "error": e.message}, status=500)
     reg = load_registry()
     reg["accounts"] = [a for a in reg["accounts"] if a["id"] != acct["id"]]
     if not acct.get("managed"):

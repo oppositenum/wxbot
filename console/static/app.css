@@ -186,7 +186,7 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; min-height:
 .acct-card { display: flex; flex-direction: column; }
 .acct-card .top { display: flex; gap: 14px; padding: 18px 20px 14px; align-items: center; }
 .acct-card .meta { padding: 0 20px 14px; }
-.acct-card .actions { display: flex; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--line-2); margin-top: auto; }
+.acct-card .actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--line-2); margin-top: auto; }
 .acct-card.add { border-style: dashed; box-shadow: none; background: transparent; align-items: center; justify-content: center;
   min-height: 190px; cursor: pointer; color: var(--text-2); gap: 8px; }
 .acct-card.add:hover { border-color: var(--brand); color: var(--brand-d); background: #fff; }

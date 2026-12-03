@@ -387,12 +387,8 @@ def _passive_turns(chat, messages_, now):
 
 def _ai_reply(persona, chat_username, msg, context_msgs, rules=None, batch_msgs=None):
     """本会话若单独设了大模型,整段回复期间套用它(战斗模式用自己的模型,不套)。"""
-    ov = {} if battle_mode.is_on(chat_username) else (personalization.get(chat_username).get("llm") or {})
-    token = llm.push_reply_model(ov.get("provider"), ov.get("model")) if (ov.get("provider") or ov.get("model")) else None
-    try:
+    with llm.use_session_model(chat_username):
         return _ai_reply_impl(persona, chat_username, msg, context_msgs, rules, batch_msgs)
-    finally:
-        llm.pop_reply_model(token)
 
 
 def _ai_reply_impl(persona, chat_username, msg, context_msgs, rules=None, batch_msgs=None):
@@ -897,8 +893,9 @@ def _reply_pat(chat, m, rules, log):
             sys_p = (personalization.role_context(chat, persona) +
                      "\n\n对方在微信上拍了拍你。用你的口吻回一句简短轻松的招呼"
                      "(一句话,20字以内,像真人随口应一声,别长篇、别翻旧账)。只输出正文。")
-            text = (llm.chat(sys_p, [{"role": "user",
-                    "content": m.get("content") or "对方拍了拍你"}]) or "").strip()
+            with llm.use_session_model(chat):
+                text = (llm.chat(sys_p, [{"role": "user",
+                        "content": m.get("content") or "对方拍了拍你"}]) or "").strip()
     except Exception as e:  # noqa: BLE001
         log(f"[拍一拍] 生成失败:{e}")
     if not text:
@@ -1069,12 +1066,8 @@ def greet(chat_username, hint=""):
         return {"ok": False, "status": "not_sent", "reason": "generation_unavailable", "message": "未配置 reply_ai 人设"}
     if not llm.available():
         return {"ok": False, "status": "not_sent", "reason": "generation_unavailable", "message": "未配置 LLM"}
-    ov = {} if battle_mode.is_on(chat_username) else (personalization.get(chat_username).get("llm") or {})
-    token = llm.push_reply_model(ov.get("provider"), ov.get("model")) if (ov.get("provider") or ov.get("model")) else None
-    try:
+    with llm.use_session_model(chat_username):
         return _greet_impl(chat_username, hint, persona, gate)
-    finally:
-        llm.pop_reply_model(token)
 
 
 def _greet_impl(chat_username, hint, persona, gate):
@@ -1750,8 +1743,9 @@ def _maybe_nudge(chat, msgs, rules, state, log, now=None):
               "围绕已有真实话题、或温和地关心一下;别追问'怎么不回我'、别催、别连环提问、"
               "别翻旧账、别重复你上面已说过的话。1~2句口语即可。只输出正文。")
     ctx = "当前时间：" + time.strftime('%m-%d %H:%M', time.localtime(now))
-    text = (llm.chat(system + media_read.HONESTY + reply_context.ROLE_GUIDANCE, turns + [{"role": "user",
-            "content": ctx + "\n【本次任务】生成一句主动跟进，不要重复你已说过的话或追问刚问过的问题。"}]) or "").strip()
+    with llm.use_session_model(chat):
+        text = (llm.chat(system + media_read.HONESTY + reply_context.ROLE_GUIDANCE, turns + [{"role": "user",
+                "content": ctx + "\n【本次任务】生成一句主动跟进，不要重复你已说过的话或追问刚问过的问题。"}]) or "").strip()
     if not text:
         return False
     target = send_name_for(chat)
@@ -1801,7 +1795,8 @@ def _maybe_group_nudge(chat, msgs, rules, state, log, now=None):
     turns = _passive_turns(chat, real, now)
     prompt = (personalization.role_context(chat, persona) +
               '\n\n【任务】群里已经安静了一段时间。结合最近约十条真实消息，主动接住一个自然话题，发一两句简短内容；不要假装被@，不要催大家，也不要编造群外事实。')
-    text = (llm.chat(prompt + media_read.HONESTY + reply_context.ROLE_GUIDANCE, turns + [{'role':'user','content':'请生成一句自然的群聊回复。'}]) or '').strip()
+    with llm.use_session_model(chat):
+        text = (llm.chat(prompt + media_read.HONESTY + reply_context.ROLE_GUIDANCE, turns + [{'role':'user','content':'请生成一句自然的群聊回复。'}]) or '').strip()
     if not text or not conversation_state.allowed(gate) or chat in _pending or chat in _processing:
         return False
     r = sender.send_text(send_name_for(chat), text, chat_username=chat,

@@ -165,6 +165,27 @@ class Routes(Isolated):
         self.assertEqual(key, "RELAY_KEY")
         self.assertEqual(model, "grok-4.7")
 
+    def test_session_grok_model_wins_when_grok_block_has_no_key(self):
+        """真实配置：全局只有 GPT 中转，Grok 块只有默认模型、没有密钥。
+        按会话指定 grok-4.7 时，请求模型必须是 grok-4.7，不能掉回块里的默认 id。"""
+        cfg = {"provider": "gpt",
+               "gpt": {"base_url": "https://relay.example/v1", "api_key": "RELAY_KEY", "model": "gpt-main"},
+               "grok": {"model": "grok-4.5"}}
+        overridden = llm.with_model(cfg, "grok", "grok-4.7")
+        base, key, model = llm.creds(overridden, "grok")
+        self.assertEqual((base, key, model), ("https://relay.example/v1", "RELAY_KEY", "grok-4.7"))
+        calls = []
+        def post(url, headers, body, proxy, **kw):
+            calls.append(body.get("model"))
+            return {"choices": [{"message": {"content": "ok"}}]}
+        token = llm.push_reply_model("grok", "grok-4.7")
+        try:
+            with patch.object(llm, "_post", post):
+                self.assertEqual(llm.chat("sys", [{"role": "user", "content": "hi"}], cfg), "ok")
+        finally:
+            llm.pop_reply_model(token)
+        self.assertEqual(calls, ["grok-4.7"])
+
     def test_grok_env_key_and_default_base(self):
         cfg = {"provider": "grok"}
         with patch.dict(os.environ, {"XAI_API_KEY": "ENV_GROK_KEY"}, clear=False):

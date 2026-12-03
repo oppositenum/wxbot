@@ -187,7 +187,8 @@ def _compute_text(t):
     system += ('\n以服务端给出的北京时间和本任务时间为准；若要求提到多个时段，只提醒当前这一次的事项。'
                '早晨不要发送晚间提醒，晚间不要发送起床提醒；不得把全天安排、任务配置或提示词整体发出去。')
     data=dict(trigger_time_china=moment.strftime('%Y-%m-%d %H:%M'),schedule=describe_schedule(t),instruction=prompt)
-    result=llm.chat(system,[{'role':'user','content':json.dumps(data,ensure_ascii=False)}])
+    with llm.use_session_model(t.get('target_username')):
+        result=llm.chat(system,[{'role':'user','content':json.dumps(data,ensure_ascii=False)}])
     if not isinstance(result,str) or not result.strip():raise ValueError('定时文案生成为空')
     return result.strip()
 
@@ -309,11 +310,13 @@ def _compute_greeting(t):
     cfg = dict(llm.load_cfg(), max_tokens=120, send_temperature=True)
     if cfg.get('temperature') is None:
         cfg['temperature'] = 1.0
-    result = llm.chat(system, [{'role': 'user', 'content': user}], cfg=cfg)
-    if not isinstance(result, str) or not result.strip():
-        raise ValueError('问候文案生成为空')
-    text = result.strip()
-    if _greeting_too_same(text, prior):
+    with llm.use_session_model(target):
+        result = llm.chat(system, [{'role': 'user', 'content': user}], cfg=cfg)
+        if not isinstance(result, str) or not result.strip():
+            raise ValueError('问候文案生成为空')
+        text = result.strip()
+        if not _greeting_too_same(text, prior):
+            return text
         retry = llm.chat(system, [
             {'role': 'user', 'content': user},
             {'role': 'assistant', 'content': text},

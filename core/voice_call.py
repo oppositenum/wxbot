@@ -371,11 +371,15 @@ def persona_card(persona_text, llm, cfg, log):
 
 
 class Brain:
-    def __init__(self, persona_text, name, log, purpose="", direction="out"):
+    def __init__(self, persona_text, name, log, purpose="", direction="out", chat=None):
         from core import llm
         self.llm, self.log = llm, log
         cfg = dict(llm.load_cfg())
         cfg.update(max_tokens=160, gpt_reasoning_effort="low", grok_reasoning_effort="low")
+        # 通话对象会跨线程活很久，contextvar 带不走，这里就把会话模型写进 cfg。
+        if chat:
+            with llm.use_session_model(chat):
+                cfg = llm._apply_reply_override(cfg)
         self.cfg = cfg
         self.purpose, self.direction = (purpose or "").strip(), direction
         extra = ""
@@ -988,11 +992,12 @@ class CallError(Exception):
 
 
 def setup_brain(chat, log, purpose="", direction="out"):
-    from core import personalization, voice_reply
+    from core import llm, personalization, voice_reply
     p = personalization.resolve_persona(chat)["persona"]
     voice = voice_reply.voice_for(chat)
     log("persona", name=p.get("name"), voice=voice, purpose=purpose, direction=direction)
-    return Brain(p.get("persona"), p.get("name"), log, purpose=purpose, direction=direction), voice, p.get("name") or ""
+    brain = Brain(p.get("persona"), p.get("name"), log, purpose=purpose, direction=direction, chat=chat)
+    return brain, voice, p.get("name") or ""
 
 
 _lock = threading.Lock()

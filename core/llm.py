@@ -2,6 +2,7 @@
 仅用标准库 urllib，避免额外依赖。配置读 llm_config.json。
 Claude 走 Anthropic Messages；GPT 与 Grok 走 OpenAI 兼容 Chat Completions。
 """
+import contextlib
 import contextvars
 import json
 import logging
@@ -85,6 +86,25 @@ def pop_reply_model(token):
         _reply_override.reset(token)
 
 
+@contextlib.contextmanager
+def use_session_model(chat):
+    """这个会话单独设了聊天模型时，套到本段里的 chat()/chat_tools()。
+    没设置、战斗模式、或读配置失败时不动，调用方继续用全局模型。"""
+    ov = {}
+    if chat:
+        try:
+            from core import battle_mode, personalization
+            if not battle_mode.is_on(chat):
+                ov = personalization.get(chat).get("llm") or {}
+        except Exception:  # noqa: BLE001
+            ov = {}
+    token = push_reply_model(ov.get("provider"), ov.get("model")) if (ov.get("provider") or ov.get("model")) else None
+    try:
+        yield ov
+    finally:
+        pop_reply_model(token)
+
+
 def _apply_reply_override(cfg):
     ov = _reply_override.get()
     return with_model(cfg, ov.get("provider"), ov.get("model")) if ov else cfg
@@ -127,7 +147,10 @@ def creds(cfg, provider):
             if isinstance(donor, dict) and (donor.get("api_key") or donor.get("base_url")):
                 base = (donor.get("base_url") or cfg.get("base_url") or "").rstrip("/")
                 key = _api_key(donor, "grok")
-                model = cfg.get("grok_model") or _default_model(provider)
+                # 会话覆盖写在 grok 块的 model 上。块里只有模型、没有密钥时，
+                # 上面的独立中转分支进不去，这里必须先读块里的 model，否则会掉回默认 grok-4.5。
+                block = cfg.get("grok") if isinstance(cfg.get("grok"), dict) else {}
+                model = block.get("model") or cfg.get("grok_model") or _default_model(provider)
                 return base, key, model
     base = (cfg.get("base_url") or "").rstrip("/")
     key = _api_key(cfg, provider)

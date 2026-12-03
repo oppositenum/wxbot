@@ -184,7 +184,7 @@ function pageHome(view) {
       </div>
       ${accounts.length ? `<div class="card bulk-bar">
         <label class="row" style="gap:8px;cursor:pointer"><input type="checkbox" id="selAll" ${all ? 'checked' : ''}> 全选</label>
-        <span class="muted small grow">${sel.size ? `已选 ${sel.size} 个微信` : '勾选卡片左上角可以批量启停'}</span>
+        <span class="muted small grow">${sel.size ? `已选 ${sel.size} 个微信` : '勾选卡片左上角可以批量启停或删除'}</span>
         <button class="btn sm primary" data-bulk="start" ${sel.size ? '' : 'disabled'}>启动</button>
         <button class="btn sm" data-bulk="restart" ${sel.size ? '' : 'disabled'}>重启</button>
         <button class="btn sm danger" data-bulk="stop" ${sel.size ? '' : 'disabled'}>停止</button>
@@ -235,11 +235,24 @@ function cardHtml(s, checked = false) {
   const power = s.state === 'missing' ? '' : isUp(s)
     ? `<button class="btn sm ghost" data-op="stop" data-id="${s.id}" data-label="${esc(nm(s))}" title="停止这个微信的容器">停止</button>`
     : (s.state === 'stopped' ? '' : `<button class="btn sm primary" data-op="start" data-id="${s.id}">启动</button>`);
+  const remove = `<button class="btn sm ghost danger" data-rm="${s.id}" data-label="${esc(nm(s))}" title="删除这个微信和它的容器">删除</button>`;
   return `<div class="card acct-card${checked ? ' picked' : ''}">
     <div class="top"><input type="checkbox" class="acct-sel" data-sel="${s.id}" ${checked ? 'checked' : ''} title="选中后可批量启停">${avatar(s, 'lg')}<div class="grow"><div class="row" style="gap:4px"><h2 class="ellipsis">${esc(nm(s))}</h2><button class="note-btn" data-note="${s.id}" title="${s.label ? '改备注' : '加备注'}">✎</button></div>
       <div class="muted small ellipsis">${s.label && s.name ? esc(s.name) + ' · ' : ''}${esc(s.wxid || '未登录')}</div></div>${badge(s)}</div>
     <div class="meta"><div class="small muted" style="margin-bottom:8px">${esc(st(s).hint)}</div><div class="chips">${chips.join('')}</div></div>
-    <div class="actions"><a class="btn sm" href="#/a/${s.id}">进入</a><a class="btn sm" href="#/a/${s.id}/chats">消息</a>${act}<span class="grow"></span>${power}</div></div>`;
+    <div class="actions"><a class="btn sm" href="#/a/${s.id}">进入</a><a class="btn sm" href="#/a/${s.id}/chats">消息</a>${act}<span class="grow"></span>${power}${remove}</div></div>`;
+}
+function removeBody() {
+  return '<p class="muted small">会停掉并删除这个微信的容器，从总览里去掉。登录数据还在数据卷里，之后用「扫描已有容器」纳不回来。</p>'
+    + '<label class="row" style="margin-top:12px"><input type="checkbox" name="purge"> 同时删除数据卷（登录状态、聊天记录、密钥全部清空，不能恢复）</label>';
+}
+async function removeAccount(id, label) {
+  const f = await modal({title: `删除「${label}」和它的容器？`, danger: true, ok: '删除', body: removeBody()});
+  if (!f) return false;
+  await api(`/api/console/accounts/${id}${f.purge ? '?purge=1' : ''}`, {method: 'DELETE'});
+  toast('已删除');
+  await loadAccounts(true);
+  return true;
 }
 function bindCardActions(root) {
   $$('[data-op]', root).forEach((b) => b.onclick = async () => {
@@ -250,6 +263,7 @@ function bindCardActions(root) {
     toast('已执行'); await sleep(1500); loadAccounts(true);
   });
   });
+  $$('[data-rm]', root).forEach((b) => b.onclick = () => busy(b, () => removeAccount(b.dataset.rm, b.dataset.label)));
 }
 
 // ---------------- 添加微信 ----------------
@@ -331,7 +345,7 @@ function pageAccount(view, id) {
           <div class="row wrap" style="margin-top:14px">
             <button class="btn sm" data-op="restart_wechat">重启微信</button><button class="btn sm" data-op="restart">重启容器</button>
             ${s.container_state === 'running' ? '<button class="btn sm" data-op="stop">停止</button>' : '<button class="btn sm primary" data-op="start">启动</button>'}
-            <span class="grow"></span><button class="btn sm ghost" id="renameBtn">备注</button><button class="btn sm danger" id="rmBtn">移除</button></div></div></div>
+            <span class="grow"></span><button class="btn sm ghost" id="renameBtn">备注</button><button class="btn sm danger" id="rmBtn">删除</button></div></div></div>
       </div></div>`;
     bind(s);
   };
@@ -355,11 +369,7 @@ function pageAccount(view, id) {
     };
     $('#renameBtn').onclick = () => editNote(s).catch((e) => toast(e.message, 'err'));
     $('#rmBtn').onclick = async () => {
-      const f = await modal({title: `移除「${nm(s)}」？`, danger: true, ok: '移除',
-        body: s.managed ? '会删除这个微信的容器。' : '只从控制台列表移除，不会动这个容器（之后可以「扫描已有容器」再纳入）。',
-        extra: s.managed ? `<label class="row" style="margin-top:12px"><input type="checkbox" name="purge"> 同时删除数据卷（登录状态、聊天记录、密钥全部清空，不能恢复）</label>` : ''});
-      if (!f) return;
-      await api(`/api/console/accounts/${id}${f.purge ? '?purge=1' : ''}`, {method: 'DELETE'}); toast('已移除'); await loadAccounts(true); location.hash = '#/';
+      if (await removeAccount(id, nm(s))) location.hash = '#/';
     };
   };
   draw(); window.addEventListener('accounts', draw); onLeave(() => window.removeEventListener('accounts', draw));

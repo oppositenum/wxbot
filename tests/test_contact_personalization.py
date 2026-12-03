@@ -550,6 +550,40 @@ class Entries(Isolated):
         self.assertEqual(seen[0], {'provider': 'grok', 'model': 'grok-4.7'})
         self.assertIsNone(llm._reply_override.get())
 
+    def test_nudge_and_scheduled_greeting_use_contact_model(self):
+        seen = []
+        real_get = p.get
+        def get_with_llm(contact):
+            data = real_get(contact)
+            if contact == 'friend-A':
+                data = dict(data, llm={'provider': 'grok', 'model': 'grok-4.7'})
+            return data
+        def capture(*a, **k):
+            seen.append(llm._reply_override.get())
+            return '在呢'
+        old = msg(1, '先聊到这', is_self=True, sender='account-A')
+        old['create_time'] = time.time() - 3 * 3600
+        rules = {'rules': [{'action': {'type': 'reply_ai'}}],
+                 'proactive': {'enabled': True, 'private_share_enabled': True, 'after': 60, 'max': 2}}
+        with patch('core.llm.chat', side_effect=capture), patch('core.llm.available', return_value=True), \
+                patch('core.bot.personalization.get', side_effect=get_with_llm), \
+                patch('core.personalization.get', side_effect=get_with_llm), \
+                patch('core.bot.send_name_for', return_value='对方'), \
+                patch('core.sender.send_text', lambda *a, **kw: {'ok': True, 'status': 'confirmed'}), \
+                patch('core.conversation_state.ticket', return_value={'ok': True, 'revision': 1}), \
+                patch('core.conversation_state.allowed', return_value=True), \
+                patch('core.sender.preflight', return_value=None):
+            self.assertTrue(bot._maybe_nudge('friend-A', [old], rules, {}, lambda *a: None))
+            from core import schedule
+            task = {'target_username': 'friend-A', 'persona': None, '_trigger_at': time.time(), 'id': 'g1'}
+            with patch('core.schedule._recent_greeting_texts', return_value=[]), \
+                    patch('core.personalization.resolve_persona', return_value={'persona': {'name': '甲', 'persona': '你是甲'}}), \
+                    patch('core.personalization.role_context', return_value='你是甲'):
+                self.assertTrue(schedule._compute_greeting(task))
+        self.assertEqual(seen, [{'provider': 'grok', 'model': 'grok-4.7'}] * len(seen))
+        self.assertGreaterEqual(len(seen), 2)
+        self.assertIsNone(llm._reply_override.get())
+
     def test_greet_repeat_parses_natural_counts_and_sends_that_many(self):
         self.assertEqual(bot.greet_repeat('继续发2-3次')[0], 3)
         self.assertEqual(bot.greet_repeat('连发三条')[0], 3)

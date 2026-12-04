@@ -250,6 +250,10 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; min-height:
 .btn.primary .spinner { border-color: rgba(255,255,255,.35); border-top-color: #fff; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .msg .emoji { width: 120px; height: 120px; object-fit: contain; background: transparent; }
+/* 撤回的图片/视频封面/表情:灰字说明下面还原显示,半透明表示「已撤回」 */
+.sys.revoke-box { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 12px; border-radius: 12px; }
+.sys.revoke-box img.revoked { max-width: 200px; max-height: 220px; border-radius: 6px; opacity: .85; cursor: zoom-in; }
+.sys.revoke-box img.revoked.emoji { width: 100px; height: 100px; object-fit: contain; }
 .lightbox { position: fixed; inset: 0; background: rgba(0,0,0,.8); display: grid; place-items: center; z-index: 70; cursor: zoom-out; }
 .lightbox img { max-width: 92vw; max-height: 92vh; border-radius: 8px; }
 

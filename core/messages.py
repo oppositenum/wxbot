@@ -81,10 +81,11 @@ def _resolve_revokes(chat, out):
             rec = revoked.get(sid)
             if rec is None:
                 prev = snap.get(sid)          # 同一行撤回前的快照(含类型/local_id)
-                if prev and (prev.get("content") or prev.get("type") in (3, 43, 34)):
+                if prev and (prev.get("content") or prev.get("type") in (3, 43, 34, 47)):
                     rec = {"content": prev.get("content"), "type": prev.get("type"),
                            "local_id": prev.get("local_id"),
-                           "img_hash": prev.get("img_hash")}   # 预存的图片文件hash(撤回后DB映射被清仍可定位)
+                           "img_hash": prev.get("img_hash"),   # 预存的图片文件hash(撤回后DB映射被清仍可定位)
+                           "emoji_url": prev.get("emoji_url")}
                     revoked[sid] = rec
                     changed = True
                 else:
@@ -115,16 +116,21 @@ def _resolve_revokes(chat, out):
                     m["revoke_video"] = True
                     m["revoke_local_id"] = lid
                     m["revoke_original"] = "[视频]"
+                elif t == 47:                 # 撤回的是表情:cdnurl 是微信图床明文,页面直接显示
+                    m["revoke_emoji_url"] = rec.get("emoji_url") or ""
+                    m["revoke_original"] = "[表情]"
                 elif rec.get("content"):      # 撤回的是文字
                     m["content"] = m["content"] + "：" + rec["content"]
                     m["revoke_original"] = rec["content"]
         else:                                  # 真实消息：记进快照，供之后被撤回时取原文/媒体
             con = m.get("content")
             t = m.get("type")
-            if (con and not str(con).startswith("[")) or t in (3, 43, 34):
+            if (con and not str(con).startswith("[")) or t in (3, 43, 34, 47):
                 snap[sid] = {"content": con, "type": t, "local_id": m.get("local_id"),
                              "sender_name": m.get("sender_name"),
                              "time": m.get("create_time") or 0}
+                if t == 47 and m.get("emoji_url"):     # 表情的 cdnurl 在撤回后就取不到了,先存下来
+                    snap[sid]["emoji_url"] = m["emoji_url"]
                 changed = True
                 # 图片且够新(撤回窗口~2分钟)：每轮都用 upgrade 缓存——微信下清晰 _b.dat 需~1秒，
                 # 首轮可能只缓存到缩略图，后续轮次一旦 _b.dat 就位就升级成清晰版。撤回后微信会

@@ -725,8 +725,21 @@ async function pageChats(view, id) {
       ${a.des ? `<div class="mc-des">${esc(a.des)}</div>` : ''}
       ${u ? `<a class="mc-link" href="${u}" target="_blank" rel="noopener noreferrer">详情 ↗</a>` : ''}</div>`;
   }
+  // 撤回的消息:灰字说明 + 把被撤回的内容(图片/视频封面/表情)还原显示出来(文字已拼在说明里)
+  function revokedMedia(m) {
+    const q = `chat=${encodeURIComponent(cur.username)}&id=${m.revoke_local_id || m.local_id}`;
+    if (m.revoke_image) return `<img class="revoked" src="${P('/api/msgimage?' + q)}" onclick="lightbox(this.src)" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'faint small',textContent:'[撤回的图片已不在本地]'}))">`;
+    if (m.revoke_video) return `<img class="revoked" src="${P('/api/msgvideothumb?' + q)}" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'faint small',textContent:'[撤回的视频已不在本地]'}))">`;
+    const u = m.revoke_emoji_url ? safeUrl(m.revoke_emoji_url) : '';
+    if (u) return `<img class="revoked emoji" src="${u}" alt="表情" onclick="lightbox(this.src)" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'faint small',textContent:'[撤回的表情已失效]'}))">`;
+    return '';
+  }
   function renderMsg(m) {
-    if (m.type === 10000) return `<div class="sys">${esc(m.content)}</div>`;
+    if (m.type === 10000) {
+      const media = m.revoke ? revokedMedia(m) : '';
+      if (media) return `<div class="sys revoke-box"><div>${esc(m.content)}</div>${media}</div>`;
+      return `<div class="sys">${esc(m.content)}</div>`;
+    }
     if (m.type === 47 && m.emoji_url) {
       const u = safeUrl(m.emoji_url);
       if (u) return `<div class="msg ${m.is_self ? 'self' : ''}">${m.is_self ? '' : `<img class="avatar sm" src="${P('/api/avatar?username=' + encodeURIComponent(m.sender || cur.username))}" onerror="this.style.visibility='hidden'">`}

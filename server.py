@@ -1050,6 +1050,27 @@ def api_bot_follow():
                     "threshold": rules.get("follow_threshold", 3)})
 
 
+@app.get("/api/bot/recall_guard")
+def api_recall_guard_get():
+    from core import recall_guard
+    rg = botmod.load_rules().get("recall_guard") or {}
+    return jsonify({"ok": True, "open_chat": bool(rg.get("open_chat")), "stats": recall_guard.stats()})
+
+
+@app.post("/api/bot/recall_guard")
+@_rules_locked
+def api_recall_guard_set():
+    """{open_chat: bool}:是否为了取图而打开会话(会动微信窗口,默认关)。快照这一步始终在做。"""
+    body = request.get_json(force=True, silent=True) or {}
+    rules = botmod.load_rules()
+    rg = dict(rules.get("recall_guard") or {})
+    if "open_chat" in body:
+        rg["open_chat"] = bool(body["open_chat"])
+    rules["recall_guard"] = rg
+    botmod.save_rules(rules)
+    return jsonify({"ok": True, "open_chat": bool(rg.get("open_chat"))})
+
+
 def _default_push():
     return {"enabled": False, "sources": [], "include_self": False, "targets": []}
 
@@ -2499,6 +2520,8 @@ def main():
     img_capture.start()                   # 收图秒抢(外部 inotify,独立于机器人开关)
     from core import media_health
     media_health.start()                  # 发图管线卡死(status=5)自愈:自动重启微信恢复
+    from core import recall_guard
+    recall_guard.start()                  # 撤回防护:收到图/表情立刻拍快照;开了「取图」还会打开会话让微信下原图
     from core import moments
     moments.start_loop()
     from core import sender

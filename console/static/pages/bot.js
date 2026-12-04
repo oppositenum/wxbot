@@ -67,13 +67,14 @@
       `<button class="btn" id="greetNow">👋 打招呼</button><button class="btn" id="resetTop">清理上下文</button>`);
     view.innerHTML = '<div class="page"><div class="empty"><span class="spinner" style="margin:auto"></span></div></div>';
 
-    let bot, contacts, groups, sessions, follow, push, greet, access, hz;
+    let bot, contacts, groups, sessions, follow, push, greet, access, hz, rg;
     try {
-      [bot, contacts, groups, sessions, follow, push, greet, access, hz] = await Promise.all([
+      [bot, contacts, groups, sessions, follow, push, greet, access, hz, rg] = await Promise.all([
         A(id, '/api/bot'), A(id, '/api/contacts').catch(() => []), A(id, '/api/groups').catch(() => []),
         A(id, '/api/sessions').catch(() => []), A(id, '/api/bot/follow'), A(id, '/api/bot/push'),
         A(id, '/api/greeting').catch(() => ({tasks: []})), A(id, '/api/admin/access').catch(() => ({})),
-        A(id, '/api/bot/humanize').catch(() => ({enabled: false, values: {}}))]);
+        A(id, '/api/bot/humanize').catch(() => ({enabled: false, values: {}})),
+        A(id, '/api/bot/recall_guard').catch(() => ({open_chat: false, stats: {}}))]);
     } catch (e) { view.innerHTML = `<div class="page"><div class="callout red">读不到机器人状态：${esc(e.message)}</div></div>`; return; }
     if (!Array.isArray(contacts)) contacts = [];
     if (!Array.isArray(groups)) groups = [];
@@ -118,6 +119,13 @@
           ${sw('wSelf', '回复我自己发的消息', '默认关。开着时你在手机上发的消息也会触发回复；战斗模式开着时等于自己怼自己。', R.include_self)}
           <div class="bot-sub">监听的会话</div><div id="wList"></div>
           ${saveBar('watch', '保存监听')}
+          <div class="bot-divider"></div>
+          <div class="bot-sub" style="margin:0">撤回防护（图片 / 表情）</div>
+          <div class="muted small" style="margin:2px 0 8px">监听的会话里一收到图片、表情、视频、语音，后台立刻记一份快照，对方撤回后控制台还能还原出来（这一步始终在做，不动界面）。
+            微信只给前台打开的会话下载原图，其它会话只下一张很小的缩略图，所以下面这个开关打开后，收到<b>新图</b>时会自动把那个会话在微信里打开一下（约 6 秒）让它下原图。</div>
+          ${sw('rgOpen', '收到新图时自动打开会话取原图', '会动微信窗口：正在发消息、通话时会让位；同一会话 60 秒内只开一次。默认关。', rg.open_chat === true)}
+          <div class="faint small" id="rgStat" style="margin-top:6px">${rg.stats && rg.stats.snap != null ? `已拍快照 ${rg.stats.snap} 条 · 已为取图打开会话 ${rg.stats.opened || 0} 次` : ''}</div>
+          ${saveBar('guard', '保存撤回防护')}
         </section>
 
         <section data-pane="proactive" hidden>
@@ -369,6 +377,12 @@
     save('follow', async () => {
       const r = await A(id, '/api/bot/follow', {method: 'POST', json: {groups: fl.get(), threshold: Math.max(2, parseInt($('#fThr').value, 10) || 3)}});
       follow = {groups: r.groups, threshold: r.threshold}; $('#fThr').value = r.threshold;
+    });
+
+    save('guard', async () => {
+      const r = await A(id, '/api/bot/recall_guard', {method: 'POST', json: {open_chat: $('#rgOpen').checked}});
+      if (r.ok === false) throw new Error(r.error || '保存失败');
+      rg = {...rg, open_chat: r.open_chat};
     });
 
     save('pace', async () => {

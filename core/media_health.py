@@ -20,6 +20,8 @@ import config
 
 MEDIA_TYPES = (3, 43, 49)          # 图片 / 视频 / 文件(appmsg)
 STUCK_STATUS = 5                   # 上传失败
+PENDING_STATUS = 1                 # 发送中:正常几秒就变 2;一直停在 1 说明上传卡住了(没变成 5 也是死的)
+PENDING_MIN_AGE = 120              # 秒:停在「发送中」超过这么久才算卡(大视频上传慢,别太敏感)
 STUCK_MIN_AGE = 25                 # 秒:发出后超过这么久还 status=5 才判卡(给正常上传留时间)
 STUCK_MAX_AGE = 3600               # 秒:太老的不管
 COOLDOWN = 600                     # 秒:两次自动重启至少间隔
@@ -54,7 +56,8 @@ def _latest_self_media():
 
 
 def jammed():
-    """最近一条自发媒体是否卡在 status=5(已超 STUCK_MIN_AGE)。只看最近一条:
+    """最近一条自发媒体是否卡死:status=5(上传失败,超 STUCK_MIN_AGE)或一直停在 status=1(发送中,超
+    PENDING_MIN_AGE)。只看最近一条:
     重启后再发成功(status=2)就不会被历史 status=5 误判,避免循环重启。"""
     try:
         b = _latest_self_media()
@@ -62,7 +65,11 @@ def jammed():
             return False
         ct, st = b
         age = time.time() - ct
-        return st == STUCK_STATUS and STUCK_MIN_AGE < age < STUCK_MAX_AGE
+        if st == STUCK_STATUS:
+            return STUCK_MIN_AGE < age < STUCK_MAX_AGE
+        if st == PENDING_STATUS:        # 实测:管线坏掉时消息可能永远停在 status=1,不会变 5,以前这样就不会自愈
+            return PENDING_MIN_AGE < age < STUCK_MAX_AGE
+        return False
     except Exception as e:          # noqa: BLE001
         _log(f"检测出错:{e}")
         return False

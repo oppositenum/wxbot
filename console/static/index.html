@@ -5,20 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <title>wxbot 控制台</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%2307c160'/%3E%3Ctext x='16' y='22' font-size='17' text-anchor='middle' fill='white' font-family='Arial' font-weight='700'%3Ew%3C/text%3E%3C/svg%3E">
-<link rel="stylesheet" href="/ui/app.css">
-<link rel="stylesheet" href="/ui/pages/bot.css">
-<link rel="stylesheet" href="/ui/pages/schedule.css">
-<link rel="stylesheet" href="/ui/pages/ai.css">
-<link rel="stylesheet" href="/ui/pages/persona.css">
-<link rel="stylesheet" href="/ui/pages/battle.css">
-<link rel="stylesheet" href="/ui/pages/direct.css">
-<link rel="stylesheet" href="/ui/pages/api.css">
-<link rel="stylesheet" href="/ui/pages/voices.css">
-<link rel="stylesheet" href="/ui/pages/moments.css">
-<link rel="stylesheet" href="/ui/pages/settings.css">
-<link rel="stylesheet" href="/ui/pages/webhook.css">
-<link rel="stylesheet" href="/ui/pages/voicecall.css">
-<link rel="stylesheet" href="/ui/pages/faq.css">
+<link rel="stylesheet" href="/ui/bundle.css">
 </head>
 <body>
 <div class="app" id="app">
@@ -26,6 +13,7 @@
     <div class="brand"><div class="brand-logo">w</div><div class="grow"><b>wxbot</b><small>微信机器人控制台</small></div><button class="side-close" id="sideClose" title="关闭菜单" aria-label="关闭菜单">✕</button></div>
     <div class="side-scroll">
       <a class="acct" href="#/" id="navHome"><div class="avatar sm" style="background:var(--brand-50);color:var(--brand-d)">⌂</div><div class="grow"><div class="name">总览</div><div class="sub">所有微信的状态</div></div></a>
+      <a class="acct" href="#/global" id="navGlobal"><div class="avatar sm" style="background:var(--brand-50);color:var(--brand-d)">⚙</div><div class="grow"><div class="name">公共设置</div><div class="sub">音色与复刻、大模型</div></div></a>
       <div class="side-title"><span>微信账号</span><button id="addBtn" title="添加微信">＋ 添加</button></div>
       <div id="acctList"></div>
     </div>
@@ -42,19 +30,6 @@
   </div>
 </div>
 <div class="toasts" id="toasts"></div>
-<script src="/ui/app.js"></script>
-<script src="/ui/pages/bot.js"></script>
-<script src="/ui/pages/schedule.js"></script>
-<script src="/ui/pages/ai.js"></script>
-<script src="/ui/pages/persona.js"></script>
-<script src="/ui/pages/battle.js"></script>
-<script src="/ui/pages/direct.js"></script>
-<script src="/ui/pages/api.js"></script>
-<script src="/ui/pages/voices.js"></script>
-<script src="/ui/pages/moments.js"></script>
-<script src="/ui/pages/settings.js"></script>
-<script src="/ui/pages/webhook.js"></script>
-<script src="/ui/pages/voicecall.js"></script>
-<script src="/ui/pages/faq.js"></script>
+<script src="/ui/bundle.js"></script>
 </body>
 </html>

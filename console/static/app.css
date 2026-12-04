@@ -249,6 +249,7 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; min-height:
 .spinner { width: 16px; height: 16px; border: 2px solid rgba(0,0,0,.12); border-top-color: var(--brand); border-radius: 50%; animation: spin .7s linear infinite; flex: none; }
 .btn.primary .spinner { border-color: rgba(255,255,255,.35); border-top-color: #fff; }
 @keyframes spin { to { transform: rotate(360deg); } }
+.msg .emoji { width: 120px; height: 120px; object-fit: contain; background: transparent; }
 .lightbox { position: fixed; inset: 0; background: rgba(0,0,0,.8); display: grid; place-items: center; z-index: 70; cursor: zoom-out; }
 .lightbox img { max-width: 92vw; max-height: 92vh; border-radius: 8px; }
 

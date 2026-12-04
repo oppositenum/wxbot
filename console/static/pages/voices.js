@@ -26,7 +26,12 @@
     disabled: ['已停用', ''], other: ['出错', 'amber']};
   const KEY_RE = /^[a-z0-9_]{1,32}$/;
 
-  const head = (id, title, actions = '') => setTop(`<div class="row">${avatar(acct(id), 'sm')}<h1>${esc(title)}</h1></div>`, actions);
+  // id 为空 = 公共设置里的全局音色。请求打到控制台自己的接口，不进某个微信。
+  const call = (id, path, opt) => id ? A(id, path, opt) : api('/api/console/global' + path.replace(/^\/api/, ''), opt);
+  const head = (id, title, actions = '') => {
+    if (!id) { setTop('<h1>公共设置</h1>', actions); return; }
+    setTop(`<div class="row">${avatar(acct(id), 'sm')}<h1>${esc(title)}</h1></div>`, actions);
+  };
   const loading = (view) => { view.innerHTML = '<div class="page"><div class="empty"><span class="spinner" style="margin:auto"></span></div></div>'; };
   const fail = (view, e) => { view.innerHTML = `<div class="page"><div class="callout red">读取失败：${esc(e.message)}</div></div>`; };
   const signed = (n, unit) => (n >= 0 ? '+' : '') + n + unit;
@@ -34,7 +39,7 @@
 
   // 试听:返回 mp3 的 objectURL(不发送任何东西)
   async function previewUrl(id, body) {
-    const r = await fetch(`/a/${id}/api/tts/preview`, {method: 'POST', credentials: 'same-origin', cache: 'no-store',
+    const r = await fetch(id ? `/a/${id}/api/tts/preview` : '/api/console/global/tts/preview', {method: 'POST', credentials: 'same-origin', cache: 'no-store',
       headers: {'content-type': 'application/json'}, body: JSON.stringify(body)});
     if (!r.ok) { let d = {}; try { d = await r.json(); } catch (e) { /**/ } throw new Error(d.error || `试听失败(${r.status})`); }
     return URL.createObjectURL(await r.blob());
@@ -53,12 +58,18 @@
   // 音色与复刻
   // ======================================================================
   WXPAGES.voices = async (view, id) => {
-    head(id, '音色与复刻', `<a class="btn" href="#/a/${id}/voicereply">语音回复设置</a><button class="btn primary" id="vcGoClone">＋ 复刻音色</button>`);
+    if (id) head(id, '音色与复刻', `<a class="btn" href="#/a/${id}/voicereply">语音回复设置</a><button class="btn primary" id="vcGoClone">＋ 复刻音色</button>`);
     loading(view);
     let tts, provs, vr;
     try {
-      [tts, provs, vr] = await Promise.all([A(id, '/api/tts/config'), A(id, '/api/voice/providers').then((d) => d.providers),
-        A(id, '/api/voice_reply').catch(() => null)]);
+      if (id) {
+        [tts, provs, vr] = await Promise.all([call(id, '/api/tts/config'), call(id, '/api/voice/providers').then((d) => d.providers),
+          A(id, '/api/voice_reply').catch(() => null)]);
+      } else {
+        tts = await call(null, '/api/tts/config');
+        provs = tts.providers || [];
+        vr = null;
+      }
     } catch (e) { fail(view, e); return; }
     let editing = null;          // 正在编辑的音色 key
     let audioUrl = null;
@@ -68,7 +79,12 @@
     const voiceOf = (k) => tts.voices.find((v) => v.key === k);
     const clone = (v) => !!(v && v.provider);
 
-    view.innerHTML = `<div class="page stack" style="gap:16px">
+    const scopeNote = !id ? '' : (tts.scope === 'global'
+      ? '<div class="callout blue"><div>这个微信还没有自己的音色，现在用的是<a href="#/global">公共设置</a>。在这里改任何一项之后，就变成这个微信自己的，不再跟着公共设置变。</div></div>'
+      : '<div class="callout"><div>这是这个微信自己的音色。公共设置在<a href="#/global">这里</a>，不会改到这一份。</div></div>');
+    view.innerHTML = `<div class="${id ? 'page ' : ''}stack" style="gap:16px">
+      ${id ? '' : '<div class="row"><span class="grow"></span><button class="btn primary" id="vcGoClone">＋ 复刻音色</button></div>'}
+      ${scopeNote}
       ${tts.edge_error ? `<div class="callout amber">取微软音色列表失败：${esc(tts.edge_error)}（编辑微软音色时只能保留原来的音色名）</div>` : ''}
       <div class="card" id="vcList"></div>
       <div class="grid cols-2" style="align-items:start">
@@ -80,7 +96,7 @@
     $('#vcGoClone').onclick = () => { $('#vcClone').scrollIntoView({behavior: 'smooth', block: 'start'}); const i = $('#vcLabel'); if (i) setTimeout(() => i.focus(), 300); };
 
     const saveTTS = async (body, msg = '已保存') => {
-      const d = await A(id, '/api/tts/config', {method: 'POST', json: body});
+      const d = await call(id, '/api/tts/config', {method: 'POST', json: body});
       tts = Object.assign(tts, d); drawList(); drawSendAs(); drawClone(); toast(msg, 'ok');
     };
 
@@ -321,7 +337,7 @@
         if ($('#cSlotWrap').style.display !== 'none' && $('#cSlot').value.trim()) fd.append('speaker_id', $('#cSlot').value.trim());
         toast('复刻中：整理样本、上传、创建音色…');
         try {
-          const d = await A(id, '/api/tts/clone', {method: 'POST', body: fd});
+          const d = await call(id, '/api/tts/clone', {method: 'POST', body: fd});
           tts = Object.assign(tts, d); editing = null; $('#vcLabel').value = ''; $('#cFile').value = '';
           drawList(); drawClone(); toast(`已复刻，样本 ${d.sample_seconds} 秒。在上面列表里点「试听」`, 'ok');
           const row = $(`.vc-row[data-k="${CSS.escape(d.key)}"]`); if (row) { row.scrollIntoView({behavior: 'smooth', block: 'center'}); row.classList.add('flash'); }
@@ -330,7 +346,13 @@
     }
 
     // ---------- 语音厂商与 API Key ----------
-    async function reloadProv() { try { provs = (await A(id, '/api/voice/providers')).providers; drawProv(); } catch (e) { /**/ } }
+    async function reloadProv() {
+      try {
+        if (id) provs = (await A(id, '/api/voice/providers')).providers;
+        else provs = (await call(null, '/api/tts/config')).providers || [];
+        drawProv();
+      } catch (e) { /**/ }
+    }
     function drawProv() {
       $('#vcProv').innerHTML = `<div class="card-head"><h2>语音厂商与 API Key</h2><span class="small faint">key 只显示打码后的样子</span></div>
         <div class="card-body">
@@ -343,7 +365,7 @@
         box.onclick = (e) => { const b = e.target.closest('button[data-a]'); if (b) keyAction(b, pid, b.closest('[data-kid]')); };
         const au = $('[data-auto]', box);
         au.onchange = async () => {
-          try { provs = (await A(id, '/api/voice/keys', {method: 'POST', json: {provider: pid, action: 'auto_enroll', on: au.checked}})).providers; drawProv(); toast('已保存', 'ok'); }
+          try { provs = (await call(id, '/api/voice/keys', {method: 'POST', json: {provider: pid, action: 'auto_enroll', on: au.checked}})).providers; drawProv(); toast('已保存', 'ok'); }
           catch (e) { toast(e.message, 'err'); au.checked = !au.checked; }
         };
       });
@@ -376,7 +398,7 @@
       if (a === 'add') {
         const groups = [...new Set(p.keys.map((x) => x.group).filter(Boolean))];
         const f = await modal({title: `添加 ${p.label} 的 API Key`, ok: '添加',
-          body: '<div class="small muted" style="margin-bottom:12px">key 只保存在这个微信容器的数据卷里（权限 600），页面之后只显示打码后的样子。</div>',
+          body: `<div class="small muted" style="margin-bottom:12px">${id ? 'key 只保存在这个微信容器的数据卷里（权限 600）' : 'key 保存在公共设置里，还没单独配过的微信都会用它'}，页面之后只显示打码后的样子。</div>`,
           extra: `<div class="stack"><div class="field"><label>API Key</label><input class="input" type="password" name="key" autocomplete="off"></div>
             <div class="field"><label>备注</label><input class="input" name="label" placeholder="例如 主账号"></div>
             <div class="field"><label>账号分组（同一个厂商账号的 key 填一样）</label><input class="input" name="group" placeholder="${esc(groups[0] || 'default')}" list="vcGroups"><datalist id="vcGroups">${groups.map((g) => `<option value="${esc(g)}">`).join('')}</datalist></div></div>`});
@@ -397,7 +419,7 @@
         body = {action: 'delete', id: k.id};
       } else return;
       await busy(b, async () => {
-        provs = (await A(id, '/api/voice/keys', {method: 'POST', json: Object.assign({provider: pid}, body)})).providers;
+        provs = (await call(id, '/api/voice/keys', {method: 'POST', json: Object.assign({provider: pid}, body)})).providers;
         drawProv(); drawClone(); toast('已保存', 'ok');
       });
     }

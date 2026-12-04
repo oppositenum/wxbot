@@ -16,6 +16,8 @@
 
   // 管理员凭据:只放内存,按账号区分;两个页面(ai / persona)共用
   window.WXADMIN = window.WXADMIN || {};
+  const G = (path, opt) => api('/api/console/global' + path.replace(/^\/api/, ''), opt);
+  const call = (id, path, opt) => id ? A(id, path, opt) : G(path, opt);
   const PA = (id, path, opt = {}) => A(id, path, Object.assign({}, opt, {
     headers: Object.assign({'X-Wxbot-Local-Admin': '1'}, window.WXADMIN[id] ? {'X-Wxbot-Admin-Token': window.WXADMIN[id]} : {}, opt.headers || {})}));
 
@@ -23,12 +25,12 @@
     Object.entries(PROV).map(([k, v]) => `<option value="${k}" ${cur === k ? 'selected' : ''}>${v}</option>`).join('');
 
   WXPAGES.ai = async (view, id) => {
-    const s = acct(id);
-    setTop(`<div class="row">${avatar(s, 'sm')}<h1>AI 模型与知识库</h1></div>`,
+    const s = id ? acct(id) : null;
+    if (id) setTop(`<div class="row">${avatar(s, 'sm')}<h1>AI 模型与知识库</h1></div>`,
       `<button class="btn" id="aiTest">测试连接</button><button class="btn primary" id="aiSave">保存模型配置</button>`);
     view.innerHTML = '<div class="page"><div class="empty"><span class="spinner" style="margin:auto"></span></div></div>';
     let llm, ag;
-    try { [llm, ag] = await Promise.all([A(id, '/api/llm'), A(id, '/api/agent/config').catch(() => null)]); }
+    try { [llm, ag] = await Promise.all([call(id, '/api/llm'), id ? A(id, '/api/agent/config').catch(() => null) : null]); }
     catch (e) { view.innerHTML = `<div class="page"><div class="callout red">读取 AI 配置失败：${esc(e.message)}</div></div>`; return; }
     const efforts = llm.reasoning_efforts || ['none', 'low', 'medium', 'high', 'xhigh'];
     const hasToolRoute = !!llm.tool_route;
@@ -50,7 +52,22 @@
     const tr = llm.tool_route || {};
     const stat = (l, v, sub) => `<div class="card stat"><div class="l">${l}</div><div class="ai-stat-v ellipsis" title="${esc(v)}">${esc(v)}</div><div class="faint small ellipsis">${sub}</div></div>`;
 
-    view.innerHTML = `<div class="page stack" style="gap:16px">
+    const others = id ? accounts.filter((a) => a.id !== id && a.backend) : [];
+    const scopeNote = !id
+      ? ''
+      : (llm.scope === 'global'
+        ? '<div class="callout blue"><div>这个微信还没有自己的模型密钥，现在用的是<a href="#/global/ai">公共设置</a>。在这里点保存之后，就变成这个微信自己的。</div></div>'
+        : '<div class="callout"><div>这是这个微信自己的模型配置。公共设置在<a href="#/global/ai">这里</a>。</div></div>');
+    const importBar = id ? `<div class="row" style="margin-bottom:4px">
+        <select class="input" id="aiFrom" style="max-width:280px">${others.length ? others.map((a) => `<option value="${a.id}">${esc(a.name || a.label || a.wxid || a.id)}</option>`).join('') : '<option value="">没有其他在线的微信</option>'}</select>
+        <button class="btn" id="aiImportLlm" ${others.length ? '' : 'disabled'}>导入模型配置</button>
+        <button class="btn" id="aiImportKb" ${others.length ? '' : 'disabled'}>导入知识库</button>
+        <span class="faint small">从另一个微信复制过来。模型配置整份覆盖（含密钥）；知识库是追加，不删除这边已有的。</span>
+      </div>` : '';
+    view.innerHTML = `<div class="${id ? 'page ' : ''}stack" style="gap:16px">
+      ${id ? '' : '<div class="row"><span class="grow"></span><button class="btn" id="aiTest">测试连接</button><button class="btn primary" id="aiSave">保存全局模型</button></div>'}
+      ${scopeNote}
+      ${id ? `<div class="card"><div class="card-head"><h2>从其他微信导入</h2></div><div class="card-body">${importBar}</div></div>` : ''}
       <div class="grid cols-4">
         ${stat('聊天（主用）', `${PROV[llm.provider] || llm.provider} · ${(llm[llm.provider] || {}).model || '?'}`, llm.configured ? '<span class="badge green">已配置</span>' : '<span class="badge amber">未配置</span>')}
         ${stat('工具调用', hasToolRoute ? `${PROV[tr.provider] || tr.provider} · ${tr.model || '?'}` : '跟随主用', hasToolRoute ? (tr.independent ? '独立路由' : '跟随主用') + (tr.adapter_supports_tools === false ? ' · <span class="badge amber">适配器不支持工具</span>' : '') : '')}
@@ -105,8 +122,29 @@
           <div class="card-body faint small" style="padding-top:10px">只记录请求阶段和路由（最多 100 条，最新在上），不含网址、密钥或聊天内容；重启后清空。</div></div>
       </div>
 
-      <div class="card" id="kbCard"><div class="card-head"><h2>知识库（RAG）</h2><span class="badge" id="kbN"></span></div><div class="card-body" id="kbBody"><div class="empty"><span class="spinner" style="margin:auto"></span></div></div></div>
+      ${id ? '<div class="card" id="kbCard"><div class="card-head"><h2>知识库（RAG）</h2><span class="badge" id="kbN"></span></div><div class="card-body" id="kbBody"><div class="empty"><span class="spinner" style="margin:auto"></span></div></div></div>' : '<div class="callout"><div>知识库仍按每个微信单独存。要复制到某个微信，进那个微信的「AI 模型与知识库」用导入。</div></div>'}
     </div>`;
+
+    // ---- 从其他微信导入 ----
+    if ($('#aiImportLlm')) $('#aiImportLlm').onclick = (e) => busy(e.currentTarget, async () => {
+      const from = $('#aiFrom').value; if (!from) throw new Error('先选择一个微信');
+      const src = acct(from);
+      if (!await modal({title: `用「${src.name || src.label || '该微信'}」的模型配置覆盖这边？`, danger: true, ok: '覆盖',
+        body: '<p class="muted small">会覆盖聊天、工具、看图、生图和三套中转的地址、模型、密钥。这边原来的配置不再保留。</p>'})) return;
+      await api(`/api/console/accounts/${id}/import_llm`, {method: 'POST', json: {from}});
+      toast('已导入模型配置', 'ok'); WXPAGES.ai(view, id);
+    });
+    if ($('#aiImportKb')) $('#aiImportKb').onclick = (e) => busy(e.currentTarget, async () => {
+      const from = $('#aiFrom').value; if (!from) throw new Error('先选择一个微信');
+      const src = acct(from);
+      if (!await modal({title: `把「${src.name || src.label || '该微信'}」的知识库追加到这边？`, ok: '导入',
+        body: '<p class="muted small">只追加，不删除这边已有的内容。重复导入会再加一遍。</p>'})) return;
+      const data = await A(from, '/api/kb/export');
+      const docs = data.docs || [];
+      if (!docs.length) throw new Error('那个微信的知识库是空的');
+      const r = await PA(id, '/api/kb/import_docs', {method: 'POST', json: {docs}});
+      toast(`已导入 ${r.chunks || 0} 块`, 'ok'); loadKb();
+    });
 
     // ---- 模型路由 ----
     let provider = llm.provider;
@@ -128,7 +166,7 @@
       const follow = $('#imgFollow').value;
       body.image = {follow, model: $('#imgModel').value.trim(), quality: $('#imgQuality').value};
       if (!follow) { body.image.base_url = $('#imgBase').value.trim(); if ($('#imgKey').value.trim()) body.image.api_key = $('#imgKey').value.trim(); }
-      const r = await A(id, '/api/llm/config', {method: 'POST', json: body});
+      const r = await call(id, '/api/llm/config', {method: 'POST', json: body});
       toast(r.configured ? '已保存，AI 可用' : '已保存（还没配置完整）', r.configured ? 'ok' : '');
       WXPAGES.ai(view, id);
     });
@@ -140,7 +178,7 @@
       $('#testCard').scrollIntoView({behavior: 'smooth', block: 'nearest'});
       const ac = new AbortController(); const t = setTimeout(() => ac.abort(), 45000);
       try {
-        const r = await A(id, '/api/llm/test', {method: 'POST', signal: ac.signal});
+        const r = await call(id, '/api/llm/test', {method: 'POST', signal: ac.signal});
         const cls = (x) => /^✅/.test(x || '') ? 'green' : /未配置|跳过/.test(x || '') ? '' : 'red';
         $('#testBody').innerHTML = `<dl class="kv ai-test">${[['claude', 'Claude'], ['gpt', 'GPT'], ['grok', 'Grok'], ['vision', '视觉']].map(([k, l]) =>
           `<dt>${l}</dt><dd><span class="badge ${cls(r[k])}">${esc(r[k] || '?')}</span></dd>`).join('')}</dl>`;
@@ -169,7 +207,7 @@
         : '<div class="empty">这次启动后还没有模型请求</div>';
     };
     drawDiag(llm.route_diagnostics);
-    $('#diagRefresh').onclick = (e) => busy(e.currentTarget, async () => drawDiag((await A(id, '/api/llm')).route_diagnostics));
+    $('#diagRefresh').onclick = (e) => busy(e.currentTarget, async () => drawDiag(id ? (await A(id, '/api/llm')).route_diagnostics : []));
 
     // ---- 知识库 ----
     async function loadKb() {
@@ -231,6 +269,6 @@
         busy(b, async () => { await PA(id, '/api/kb/delete', {method: 'POST', json: {id: +b.dataset.kbdel}}); toast('已删除'); loadKb(); });
       });
     }
-    loadKb();
+    if (id) loadKb();
   };
 })();

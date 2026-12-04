@@ -18,6 +18,7 @@ import json
 import os
 import re
 import secrets
+import sys
 import time
 import uuid
 from pathlib import Path
@@ -105,7 +106,11 @@ def logged_in(request):
     return bool(_verify(request.cookies.get(COOKIE, "")))
 
 
-PUBLIC = ("/ui/login.html", "/ui/app.css", "/ui/login.js", "/api/console/login", "/api/console/auth", "/favicon.ico")
+PUBLIC = ("/ui/login.html", "/ui/app.css", "/ui/login.js", "/ui/bundle.css", "/ui/bundle.js",
+          "/api/console/login", "/api/console/auth", "/favicon.ico", "/novnc/package.json")
+# 各微信容器用自己的后台账号密码来读全局配置。浏览器走登录 cookie，不走这里。
+GLOBAL_READ = re.compile(
+    r"^/api/console/global/(tts\.json|voice_keys\.json|llm_config\.json|sample/[a-z0-9_]{1,32})$")
 
 
 @web.middleware
@@ -207,10 +212,25 @@ async def token_proxy(request, acct_id, sub):
                         charset="utf-8" if "json" in ctype or "text" in ctype else None)
 
 
+def _basic_account_ok(header):
+    """各微信容器带自己的后台账号密码来取全局配置。和浏览器登录是两套。"""
+    if not header or not header.lower().startswith("basic ") or not UI_PASSWORD:
+        return False
+    try:
+        raw = base64.b64decode(header.split(" ", 1)[1].strip())
+        user, password = raw.decode("utf-8").split(":", 1)
+    except (ValueError, UnicodeError):
+        return False
+    return (hmac.compare_digest(user.encode(), UI_USER.encode())
+            and hmac.compare_digest(password.encode(), UI_PASSWORD.encode()))
+
+
 @web.middleware
 async def auth_mw(request, handler):
     p = request.path
     if p in PUBLIC or p.startswith("/ui/fonts/") or logged_in(request):
+        return await handler(request)
+    if request.method == "GET" and GLOBAL_READ.match(p) and _basic_account_ok(request.headers.get("Authorization")):
         return await handler(request)
     m = TOKEN_RE.match(p)
     sub = m.group(2) if m else p
@@ -403,25 +423,37 @@ class Backend:
     def __init__(self, container):
         self.container = container
         self.base = f"http://{container}:{INTERNAL_WEB}"
-        self.s = aiohttp.ClientSession(cookie_jar=aiohttp.CookieJar(unsafe=True),
+        jar = aiohttp.DummyCookieJar()
+        self.s = aiohttp.ClientSession(cookie_jar=jar,
                                        timeout=aiohttp.ClientTimeout(total=120, sock_connect=3))
+        self._cookie = ""
         self.lock = asyncio.Lock()
 
     async def login(self):
         async with self.s.post(self.base + "/api/auth/login",
                                json={"username": UI_USER, "password": UI_PASSWORD}) as r:
+            sc = r.headers.get("Set-Cookie", "")
+            if sc:
+                self._cookie = sc.split(";", 1)[0]
             return r.status == 200
 
     async def request(self, method, path, **kw):
-        """带登录态的请求;401 时登录一次再重试。返回 aiohttp 响应(调用方负责 release)。"""
-        r = await self.s.request(method, self.base + path, allow_redirects=False, **kw)
+        """带登录态的请求;401 时登录一次再重试。返回 aiohttp 响应(调用方负责 release)。
+        读完再关连接。force_close 会让对端在响应尾部多等一个往返,会话列表这种
+        几十 KB 的响应会被拖到十几秒。"""
+        headers = dict(kw.pop("headers", None) or {})
+        if self._cookie and "cookie" not in {k.lower() for k in headers}:
+            headers["Cookie"] = self._cookie
+        r = await self.s.request(method, self.base + path, allow_redirects=False, headers=headers, **kw)
         if r.status == 401 or (r.status in (301, 302) and "/login" in r.headers.get("Location", "")):
             r.release()
             async with self.lock:
                 await self.login()
             if "data" in kw and hasattr(kw["data"], "seek"):
                 kw["data"].seek(0)
-            r = await self.s.request(method, self.base + path, allow_redirects=False, **kw)
+            if self._cookie:
+                headers["Cookie"] = self._cookie
+            r = await self.s.request(method, self.base + path, allow_redirects=False, headers=headers, **kw)
         return r
 
     async def json(self, path, timeout=4):
@@ -534,9 +566,18 @@ async def account_status(acct, fresh=False):
         return st
     b = backend(acct)
     try:
-        s, me, bot, mode = await asyncio.gather(
-            b.json("/api/status"), b.json("/api/me"), b.json("/api/bot"),
-            b.json("/api/send_mode"), return_exceptions=True)
+        # 单个号的后台卡住(登录后第一次解密、Frida 注入)不能拖住总览。
+        # 超时就标成启动中,侧栏照常列出这个号。
+        s, me, bot, mode = await asyncio.wait_for(asyncio.gather(
+            b.json("/api/status", timeout=4), b.json("/api/me", timeout=4),
+            b.json("/api/bot", timeout=4), b.json("/api/send_mode", timeout=4),
+            return_exceptions=True), timeout=6)
+    except asyncio.TimeoutError:
+        # 这次请求可能把到该容器的连接留在半截状态,丢掉这条会话,下次重连。
+        s = me = bot = mode = None
+        stale = _backends.pop(acct["container"], None)
+        if stale is not None:
+            asyncio.create_task(stale.s.close())
     except Exception:  # noqa: BLE001
         s = me = bot = mode = None
     ok = lambda x: x if isinstance(x, dict) else None
@@ -636,6 +677,8 @@ async def api_create(request):
         "WXBOT_API_TOKEN": secrets.token_hex(24),          # 每个号自己的发送接口 token(在「发送接口」页复制)
         "WXBOT_MEDIA_CAPTURE": os.environ.get("WXBOT_MEDIA_CAPTURE", "1"),
         "TZ": os.environ.get("TZ", "Asia/Shanghai"), "SCREEN": os.environ.get("SCREEN", "1920x1080x24"),
+        # 本号没单独保存音色 / 大模型时，去控制台读全局配置。控制台容器名在 wxbot-net 上可解析。
+        "WXBOT_CONSOLE": os.environ.get("WXBOT_CONSOLE_URL", "http://wxbot-console:5090"),
     }
     for k in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "no_proxy", "NO_PROXY"):
         if os.environ.get(k):
@@ -663,6 +706,320 @@ async def api_create(request):
                             "created": int(time.time())})
     save_registry(reg)
     return web.json_response({"ok": True, "id": acct_id, "container": name})
+
+
+# ---------------- 全局配置（音色与复刻、大模型） ----------------
+# 存在控制台数据卷 /data/global。各微信没单独保存过时来读这份。
+# 本号已经有自己的文件时，读到的全局配置不会盖掉它（各容器自己判断）。
+
+GLOBAL_DIR = DATA / "global"
+GLOBAL_FILES = {"tts.json": "tts.json", "voice_keys.json": "voice_keys.json", "llm_config.json": "llm_config.json"}
+
+
+def _global_file(name):
+    rel = GLOBAL_FILES.get(name)
+    if not rel:
+        return None
+    return GLOBAL_DIR / rel
+
+
+async def api_global_sample(request):
+    """某个全局复刻音色的样本 wav。各微信合成前按需来取。"""
+    key = request.match_info["name"][7:]          # sample/<key>
+    if not re.fullmatch(r"[a-z0-9_]{1,32}", key or ""):
+        return web.Response(status=404)
+    data = _read_global("tts.json")
+    voice = (data.get("voices") or {}).get(key) or {}
+    sample = voice.get("sample") or ""
+    root = str(GLOBAL_DIR.resolve())
+    try:
+        real = os.path.realpath(sample)
+    except OSError:
+        return web.Response(status=404)
+    if not real.startswith(root + os.sep) or not os.path.isfile(real):
+        return web.Response(status=404)
+    return web.FileResponse(real)
+
+
+async def api_global_get(request):
+    if request.match_info["name"].startswith("sample/"):
+        return await api_global_sample(request)
+    path = _global_file(request.match_info["name"])
+    if path is None:
+        return web.json_response({"error": "没有这份配置"}, status=404)
+    if not path.is_file():
+        return web.json_response({})
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return web.json_response({})
+    return web.json_response(data if isinstance(data, dict) else {})
+
+
+def _write_global(name, data):
+    path = _global_file(name)
+    GLOBAL_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _read_global(name):
+    path = _global_file(name)
+    if path is None or not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+async def api_global_put(request):
+    """浏览器登录后整份保存。容器只读，不能从这里写。"""
+    name = request.match_info["name"]
+    if _global_file(name) is None:
+        return web.json_response({"ok": False, "error": "没有这份配置"}, status=404)
+    data = await request.json()
+    if not isinstance(data, dict):
+        return web.json_response({"ok": False, "error": "配置必须是对象"}, status=400)
+    _write_global(name, data)
+    return web.json_response({"ok": True})
+
+
+def _global_env():
+    """让音色、复刻、大模型读写控制台数据卷里的全局文件，不碰某个微信自己的文件。
+    控制台是 python3 /app/console/server.py 起的，默认找不到 /app 下的 core 和 config。"""
+    root = str(ROOT.parent)
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    os.environ["CONSOLE_DATA"] = str(DATA)
+    os.environ["WXBOT_GLOBAL_HOME"] = "1"
+    os.environ["WXBOT_VOICE_KEYS"] = str(GLOBAL_DIR / "voice_keys.json")
+    os.environ["WXBOT_LLM_CONFIG"] = str(GLOBAL_DIR / "llm_config.json")
+    import config as cfg
+    # tts.json 就放在 /data/global/tts.json，和各微信来读的文件是同一个。
+    # 复刻样本在 /data/global/voice_clone，各微信用时再按音色拉取。
+    cfg.WORK_DIR = str(GLOBAL_DIR)
+    os.makedirs(cfg.WORK_DIR, exist_ok=True)
+
+
+async def _with_global(fn):
+    """在线程里跑，避免复刻时的网络请求堵住控制台。"""
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(None, fn)
+
+
+async def api_global_tts_get(request):
+    def run():
+        _global_env()
+        from core import tts, voice_keys, voice_providers
+        out = tts.get_config()
+        try:
+            out["edge_voices"] = tts.list_edge_voices()
+        except tts.TTSError as e:
+            out.update(edge_voices=[], edge_error=e.message)
+        keys = voice_keys.view()
+        providers = []
+        for p in voice_providers.catalog():
+            k = keys.get(p["id"]) or {"keys": [], "auto_enroll": None}
+            providers.append(dict(p, keys=k["keys"], auto_enroll=p["auto_enroll_default"] if k["auto_enroll"] is None
+                                  else k["auto_enroll"]))
+        out["providers"] = providers
+        out["scope"] = "global"
+        return out
+    return web.json_response(await _with_global(run))
+
+
+async def api_global_tts_set(request):
+    data = await request.json()
+
+    def run():
+        _global_env()
+        from core import tts
+        # 全局页写的就是全局文件。tts 在「本号文件为空」时会去读全局再抄回，
+        # 这里 WORK_DIR 已经指向全局目录，读写是同一份。
+        if data.get("voice"):
+            v = data["voice"]
+            out = tts.save_voice(v.get("key"), v)
+        elif data.get("delete"):
+            out = tts.delete_voice(str(data["delete"]))
+        elif "keep_only" in data:
+            out = tts.keep_only([str(k) for k in data["keep_only"] or []])
+        elif "hidden" in data:
+            out = tts.set_hidden([str(k) for k in data["hidden"] or []])
+        else:
+            out = tts.get_config()
+        if data.get("default"):
+            out = tts.set_default(str(data["default"]))
+        if data.get("send_as"):
+            out = tts.set_send_as(str(data["send_as"]))
+        out["ok"] = True
+        out["scope"] = "global"
+        return out
+    try:
+        return web.json_response(await _with_global(run))
+    except Exception as e:  # noqa: BLE001
+        code = getattr(e, "code", "")
+        status = 400 if code else 500
+        return web.json_response({"ok": False, "code": code, "error": getattr(e, "message", None) or str(e)}, status=status)
+
+
+async def api_global_tts_preview(request):
+    data = await request.json()
+
+    def run():
+        _global_env()
+        from core import tts
+        import config as cfg
+        return tts.synth(data.get("text") or "你好，这是试听。", data.get("voice"), data.get("rate"),
+                         data.get("pitch"), data.get("volume"),
+                         out_dir=os.path.join(cfg.WORK_DIR, "tts_preview"))
+    try:
+        path = await _with_global(run)
+    except Exception as e:  # noqa: BLE001
+        return web.json_response({"ok": False, "error": getattr(e, "message", None) or str(e)}, status=400)
+    body = Path(path).read_bytes()
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+    return web.Response(body=body, content_type="audio/mpeg")
+
+
+async def api_global_tts_clone(request):
+    form = await request.post()
+    if form.get("consent") != "1":
+        return web.json_response({"ok": False, "error": "请确认这是本人或已获授权的声音"}, status=400)
+    upload = form.get("file")
+    from_voice = str(form.get("from_voice") or "").strip()
+    if upload is None and not from_voice:
+        return web.json_response({"ok": False, "error": "缺少录音文件"}, status=400)
+    src = None
+    if upload is not None and getattr(upload, "file", None) is not None:
+        _global_env()
+        import config as cfg
+        d = Path(cfg.WORK_DIR) / "voice_clone"
+        d.mkdir(parents=True, exist_ok=True)
+        ext = os.path.splitext(getattr(upload, "filename", "") or "")[1][:8]
+        src = str(d / (time.strftime("%Y%m%d-%H%M%S") + "-upload" + ext))
+        Path(src).write_bytes(upload.file.read())
+    label = str(form.get("label") or "").strip()[:30] or "复刻音色"
+    provider = str(form.get("provider") or "aliyun")
+    model = str(form.get("model") or "") or None
+    speaker = str(form.get("speaker_id") or "")
+
+    def run():
+        _global_env()
+        from core import tts, voice_clone
+        key, _vid, secs = voice_clone.create_voice(src, label, provider=provider, model=model,
+                                                   opts={"speaker_id": speaker}, from_voice=from_voice or None)
+        return dict(tts.get_config(), ok=True, key=key, sample_seconds=round(secs, 1), scope="global")
+    try:
+        return web.json_response(await _with_global(run))
+    except Exception as e:  # noqa: BLE001
+        return web.json_response({"ok": False, "code": getattr(e, "code", ""),
+                                  "error": getattr(e, "message", None) or str(e)}, status=400)
+
+
+async def api_global_voice_keys(request):
+    data = await request.json()
+
+    def run():
+        _global_env()
+        from core import voice_keys, voice_providers
+        pid, action = data.get("provider"), data.get("action")
+        if pid not in voice_providers.PROVIDERS:
+            raise ValueError("不支持的厂商")
+        if action == "add":
+            voice_keys.add(pid, data.get("key"), data.get("label") or "", data.get("group") or "")
+        elif action == "update":
+            voice_keys.update(pid, data.get("id"), label=data.get("label"), group=data.get("group"),
+                              enabled=data.get("enabled"))
+        elif action == "reset":
+            voice_keys.update(pid, data.get("id"), reset=True)
+        elif action == "delete":
+            voice_keys.remove(pid, data.get("id"))
+        elif action == "auto_enroll":
+            voice_keys.set_auto_enroll(pid, bool(data.get("on")))
+        else:
+            raise ValueError("action 不对")
+        keys = voice_keys.view()
+        out = []
+        for p in voice_providers.catalog():
+            k = keys.get(p["id"]) or {"keys": [], "auto_enroll": None}
+            out.append(dict(p, keys=k["keys"], auto_enroll=p["auto_enroll_default"] if k["auto_enroll"] is None
+                            else k["auto_enroll"]))
+        return {"providers": out}
+    try:
+        return web.json_response(await _with_global(run))
+    except ValueError as e:
+        return web.json_response({"ok": False, "error": str(e)}, status=400)
+
+
+async def api_global_llm_get(request):
+    def run():
+        _global_env()
+        from core import llm
+        cfg = llm.load_cfg()
+
+        def one(p):
+            base, key, model = llm.creds(cfg, p)
+            return {"base_url": base, "model": model, "has_key": bool(key)}
+        return {"configured": llm.available(), "scope": "global",
+                "provider": cfg.get("provider", "claude"),
+                "vision_provider": cfg.get("vision_provider", ""),
+                "tools_provider": cfg.get("tools_provider", ""),
+                "tools_model": cfg.get("tools_model", ""),
+                "tool_route": llm.route_info(cfg, "tools"),
+                "image": llm.image_info(cfg),
+                "route_diagnostics": [],
+                "proxy": cfg.get("proxy", ""),
+                "grok_reasoning_effort": llm.reasoning_effort("grok", cfg) or "low",
+                "gpt_reasoning_effort": llm.reasoning_effort("gpt", cfg) or "low",
+                "reasoning_efforts": list(llm.REASONING_EFFORTS),
+                "claude": one("claude"), "gpt": one("gpt"), "grok": one("grok")}
+    return web.json_response(await _with_global(run))
+
+
+async def api_global_llm_set(request):
+    """和各微信后台的 /api/llm/config 同一套字段，写到全局文件。"""
+    body = await request.json()
+
+    def run():
+        _global_env()
+        from core import llm
+        llm.apply_config(llm.load_cfg(), body)
+        return {"ok": True, "configured": llm.available(), "scope": "global"}
+    try:
+        return web.json_response(await _with_global(run))
+    except Exception as e:  # noqa: BLE001
+        return web.json_response({"ok": False, "error": getattr(e, "message", None) or str(e)}, status=400)
+
+
+async def api_global_llm_test(request):
+    def run():
+        _global_env()
+        from core import llm
+        cfg = llm.load_cfg()
+        out = {}
+        for p in llm.PROVIDERS:
+            _base, key, model = llm.creds(cfg, p)
+            if not key:
+                out[p] = "未配置"
+                continue
+            try:
+                c = dict(cfg)
+                c.update(provider=p, probe=True, single_attempt=True, max_tokens=32)
+                if p == "grok":
+                    c["grok_reasoning_effort"] = "low"
+                r = llm.chat("只回OK两个字", [{"role": "user", "content": "OK"}], c)
+                out[p] = f"✅ 通 ({model})" if r else "⚠️ 空响应"
+            except Exception as e:  # noqa: BLE001
+                out[p] = "❌ " + str(e)[:80]
+        out["vision"] = "跳过（全局页只测三套聊天中转）"
+        return out
+    return web.json_response(await _with_global(run))
 
 
 async def api_action(request):
@@ -787,7 +1144,16 @@ async def proxy(request, acct=None, tail=None):
     body = await request.read() if request.can_read_body else None
     b = backend(acct)
     try:
-        r = await b.request(request.method, path, headers=headers, data=body)
+        try:
+            r = await b.request(request.method, path, headers=headers, data=body)
+        except aiohttp.ServerDisconnectedError:
+            # 复用的连接被这个微信的后台关掉了(它重启或空闲超时)。丢掉这条会话重连一次。
+            stale = _backends.pop(acct["container"], None)
+            if stale is not None:
+                asyncio.create_task(stale.s.close())
+            if body is not None:
+                return web.json_response({"error": "这个微信的后台刚断开，请再试一次"}, status=502)
+            r = await backend(acct).request(request.method, path, headers=headers)
     except (aiohttp.ClientError, asyncio.TimeoutError) as e:
         return web.json_response({"error": f"连不上这个微信的后台({acct['label'] or acct['container']}):{e.__class__.__name__}"},
                                  status=502)
@@ -850,9 +1216,63 @@ async def index(request):
     return web.FileResponse(STATIC / "index.html")
 
 
+async def import_llm(request):
+    """把一个微信的整份模型配置(含密钥)复制到另一个。密钥只在服务端移动,不返回浏览器。"""
+    body = await request.json()
+    src, dst = find(body.get("from") or ""), find(request.match_info["id"])
+    if not src or not dst:
+        return web.json_response({"ok": False, "error": "没有这个微信"}, status=404)
+    if src["id"] == dst["id"]:
+        return web.json_response({"ok": False, "error": "不能从自己导入"}, status=400)
+    cfg = await backend(src).json("/api/llm/export", timeout=15)
+    if not isinstance(cfg, dict) or not cfg:
+        return web.json_response({"ok": False, "error": "读不到那个微信的模型配置"}, status=502)
+    r = await backend(dst).request("POST", "/api/llm/import", json=cfg,
+                                   timeout=aiohttp.ClientTimeout(total=20))
+    try:
+        data = await r.json(content_type=None)
+    finally:
+        r.release()
+    return web.json_response(data if isinstance(data, dict) else {"ok": False}, status=r.status)
+
+
+def _bundle(parts):
+    """首页原来一次要二十多个 css/js。前面的 HTTP/2 并发一高就 REFUSED_STREAM,
+    样式和脚本成片丢失,页面只剩没样式的壳。合并成一个文件,首页只剩两个请求。"""
+    chunks = []
+    for rel in parts:
+        p = STATIC / rel
+        chunks.append(f"\n/* {rel} */\n")
+        chunks.append(p.read_text(encoding="utf-8"))
+    body = "".join(chunks).encode("utf-8")
+    return web.Response(body=body, content_type="text/css" if parts[0].endswith(".css") else "text/javascript",
+                        charset="utf-8", headers={"Cache-Control": "no-cache"})
+
+
+_CSS_PARTS = ["app.css"] + [f"pages/{n}.css" for n in (
+    "bot", "schedule", "ai", "persona", "battle", "direct", "api", "voices",
+    "moments", "settings", "webhook", "voicecall", "faq")]
+_JS_PARTS = ["app.js"] + [f"pages/{n}.js" for n in (
+    "bot", "schedule", "ai", "persona", "battle", "direct", "api", "voices",
+    "moments", "settings", "webhook", "voicecall", "faq", "global")]
+
+
+async def ui_bundle_css(request):
+    return _bundle(_CSS_PARTS)
+
+
+async def ui_bundle_js(request):
+    return _bundle(_JS_PARTS)
+
+
 async def vnc_info(request):
     """noVNC 连接参数:旧镜像的 x11vnc 无密码,新镜像用 VNC_PASSWORD。"""
     return web.json_response({"password": os.environ.get("VNC_PASSWORD", "")})
+
+
+async def novnc_package(request):
+    """发行版的 noVNC 不带 package.json,页面读版本号会 404 并在控制台报错。补一个最小文件。"""
+    return web.json_response({"name": "novnc", "version": "1.3.0"})
 
 
 def make_app():
@@ -869,6 +1289,20 @@ def make_app():
         web.post("/api/console/accounts/{id}/action", api_action),
         web.get("/api/console/vnc", vnc_info),
         web.get("/", index),
+        web.post("/api/console/accounts/{id}/import_llm", import_llm),
+        web.get("/api/console/global/{name}", api_global_get),
+        web.put("/api/console/global/{name}", api_global_put),
+        web.get("/api/console/global/tts/config", api_global_tts_get),
+        web.post("/api/console/global/tts/config", api_global_tts_set),
+        web.post("/api/console/global/tts/preview", api_global_tts_preview),
+        web.post("/api/console/global/tts/clone", api_global_tts_clone),
+        web.post("/api/console/global/voice/keys", api_global_voice_keys),
+        web.get("/api/console/global/llm", api_global_llm_get),
+        web.post("/api/console/global/llm/config", api_global_llm_set),
+        web.post("/api/console/global/llm/test", api_global_llm_test),
+        web.get("/ui/bundle.css", ui_bundle_css),
+        web.get("/ui/bundle.js", ui_bundle_js),
+        web.get("/novnc/package.json", novnc_package),
         web.route("*", "/a/{id}/{tail:.*}", proxy),
     ])
     app.router.add_static("/ui/", STATIC, show_index=False)

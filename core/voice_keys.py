@@ -27,6 +27,8 @@ FOREVER = 10 ** 12
 ROTATE_ON = ("rate", "exhausted", "auth")
 
 _lock = threading.RLock()
+# 本号在用全局 key 时，轮询指针和冷却只放内存，不把全局 key 抄进本号文件。
+_runtime = {"state": {}, "next": {}}
 
 
 class NoKeyError(Exception):
@@ -45,7 +47,15 @@ def _path():
     return os.path.join(d if os.path.isdir(d) else config.WORK_DIR, "voice_keys.json")
 
 
-def _read():
+def _empty():
+    return {"providers": {}, "state": {}}
+
+
+def _has_keys(d):
+    return any((p or {}).get("keys") for p in (d.get("providers") or {}).values())
+
+
+def _read_local():
     try:
         with open(_path(), encoding="utf-8") as f:
             d = json.load(f)
@@ -55,7 +65,41 @@ def _read():
             return d
     except (OSError, ValueError):
         pass
-    return {"providers": {}, "state": {}}
+    return None
+
+
+def _read():
+    """本号文件里有 key 就用本号。文件不存在，或各厂商都还没有 key，用全局。"""
+    local = _read_local()
+    if local is not None and _has_keys(local):
+        return local
+    from core import shared_config
+    g = shared_config.load("voice_keys.json")
+    if isinstance(g, dict) and _has_keys(g):
+        g = {"providers": g.get("providers") or {}, "state": dict(g.get("state") or {})}
+        g["state"].update(_runtime["state"])
+        for name, p in g["providers"].items():
+            if isinstance(p, dict) and name in _runtime["next"]:
+                p["next"] = _runtime["next"][name]
+        return g
+    return local or _empty()
+
+
+def using_global():
+    """本号文件里没有 key，并且控制台也没有指明「这里就是全局文件」时，才算在借用全局。
+    公共设置页把 WXBOT_GLOBAL_HOME=1，读写都落在全局文件上。"""
+    if os.environ.get("WXBOT_GLOBAL_HOME") == "1":
+        return False
+    local = _read_local()
+    return not (local is not None and _has_keys(local))
+
+
+def _materialize():
+    """第一次在本号改 key 时，把正在用的全局 key 抄进本号，再往上改。"""
+    local = _read_local()
+    if local is not None and _has_keys(local):
+        return local
+    return _read()
 
 
 def _write(d):
@@ -85,8 +129,25 @@ def _migrate(d):
     return True
 
 
+def _commit(d):
+    """本号自己的 key 写回文件。用全局时只记住本进程里的轮询和冷却。"""
+    if using_global():
+        _runtime["state"] = dict(d.get("state") or {})
+        _runtime["next"] = {n: (p or {}).get("next") or 0
+                            for n, p in (d.get("providers") or {}).items() if isinstance(p, dict)}
+        return
+    _write(d)
+
+
 def _load():
-    d = _read()
+    local = _read_local()
+    if local is not None and _has_keys(local):
+        return local
+    from core import shared_config
+    g = shared_config.load("voice_keys.json")
+    if isinstance(g, dict) and _has_keys(g):
+        return _read()
+    d = local or _empty()
     if _migrate(d):
         _write(d)
     return d
@@ -135,7 +196,9 @@ def add(provider, key, label="", group=""):
     if not key or any(c.isspace() for c in key) or len(key) > 512:
         raise ValueError("API Key 格式不对")
     with _lock:
-        d = _load()
+        d = _materialize()
+        if _migrate(d):
+            pass
         p = d["providers"].setdefault(provider, {})
         keys = p.setdefault("keys", [])
         if any(k["key"] == key for k in keys):
@@ -150,7 +213,7 @@ def add(provider, key, label="", group=""):
 def update(provider, key_id, **fields):
     """改 label/group/enabled;reset=True 清掉冷却/失效状态。"""
     with _lock:
-        d = _load()
+        d = _materialize()
         k = _find(d, provider, key_id)
         for f in ("label", "group"):
             if f in fields and fields[f] is not None:
@@ -165,7 +228,7 @@ def update(provider, key_id, **fields):
 
 def remove(provider, key_id):
     with _lock:
-        d = _load()
+        d = _materialize()
         p = d["providers"].get(provider) or {}
         p["keys"] = [k for k in p.get("keys") or [] if k["id"] != key_id]
         d["state"].pop(key_id, None)
@@ -174,7 +237,7 @@ def remove(provider, key_id):
 
 def set_auto_enroll(provider, on):
     with _lock:
-        d = _load()
+        d = _materialize()
         d["providers"].setdefault(provider, {})["auto_enroll"] = bool(on)
         _write(d)
 
@@ -204,7 +267,7 @@ def candidates(provider):
         start = (p.get("next") or 0) % len(ok)
         ordered = ok[start:] + ok[:start]
         p["next"] = (start + 1) % len(ok)
-        _write(d)
+        _commit(d)
     return [{"id": k["id"], "key": k["key"], "group": group_of(k)} for k in ordered]
 
 
@@ -225,7 +288,7 @@ def report(provider, key_id, outcome, error=""):
                 st.update(until=now + EXHAUSTED_COOLDOWN, reason="exhausted")
             elif outcome == "auth":
                 st.update(until=FOREVER, reason="auth")
-        _write(d)
+        _commit(d)
 
 
 def run(provider, fn, log=None):

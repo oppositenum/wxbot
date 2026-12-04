@@ -131,6 +131,38 @@ def search(query, k=5):
         con.close()
 
 
+def export_docs():
+    """全部文档块,供导入到另一个微信号。"""
+    con = _connect()
+    try:
+        rows = con.execute("SELECT title, content, source FROM docs").fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        con.close()
+
+
+def import_docs(docs, source_prefix=""):
+    """写入从别的号导来的文档块。返回写入条数。"""
+    n = 0
+    con = _connect()
+    try:
+        for d in docs or []:
+            content = (d.get("content") or "").strip()
+            if not content:
+                continue
+            title = d.get("title") or ""
+            source = d.get("source") or "import"
+            if source_prefix:
+                source = source_prefix + source
+            con.execute("INSERT INTO docs(ngrams, title, content, source) VALUES(?,?,?,?)",
+                        (_ngramize((title or "") + " " + content), title, content, source))
+            n += 1
+        con.commit()
+    finally:
+        con.close()
+    return n
+
+
 def list_docs(limit=200):
     con = _connect()
     try:

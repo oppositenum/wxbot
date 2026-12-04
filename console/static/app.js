@@ -121,6 +121,7 @@ window.WXPAGES = window.WXPAGES || {};
 function renderSide() {
   const r = route();
   $('#navHome').classList.toggle('active', r.page === 'home');
+  const g = $('#navGlobal'); if (g) g.classList.toggle('active', r.page === 'global');
   $('#acctList').innerHTML = accounts.length ? accounts.map((s) => {
     const on = r.id === s.id;
     let h = `<a class="acct ${on ? 'active' : ''}" href="#/a/${s.id}">
@@ -144,6 +145,7 @@ function route() {
   const p = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
   if (!p.length) return {page: 'home'};
   if (p[0] === 'add') return {page: 'add'};
+  if (p[0] === 'global') return {page: 'global', sub: p[1] || 'voices'};
   if (p[0] === 'a') return {page: 'acct', id: p[1], sub: p[2] || 'overview'};
   return {page: 'home'};
 }
@@ -158,6 +160,7 @@ async function render() {
   const view = $('#view'); view.className = 'content'; view.innerHTML = '';
   if (r.page === 'home') return pageHome(view);
   if (r.page === 'add') return pageAdd(view);
+  if (r.page === 'global') return (window.WXPAGES.global || pageHome)(view);
   if (!acct(r.id)) { if (!accounts.length) await loadAccounts(); if (!acct(r.id)) { location.hash = '#/'; return; } }
   const fn = {overview: pageAccount, chats: pageChats, desktop: pageDesktop, send: pageSend}[r.sub] || window.WXPAGES[r.sub];
   if (fn) return fn(view, r.id);
@@ -296,14 +299,26 @@ function pageAdd(view) {
       if (s.logged_in) { clearInterval(timer); step = 3; readKeys(); }
     }, 3000);
   }
+  async function watchKeys(aid, prog, logEl) {
+    await A(aid, '/api/keys/refresh', {method: 'POST'});
+    for (let i = 0; i < 80; i++) {
+      await sleep(1500);
+      const g = await A(aid, '/api/keys/progress').catch(() => null);
+      if (!g) continue;
+      if (prog) prog.textContent = g.total ? `已获取 ${g.have}/${g.total}` + (g.missing.length ? `，还缺：${g.missing.join('、')}` : '，齐全') : '正在开始…';
+      if (logEl) logEl.textContent = (g.log || []).join('\n');
+      if (!g.running && i > 1) return g;
+    }
+    throw new Error('超时');
+  }
   async function readKeys() {
     draw(`<div class="card card-body stack"><div class="row"><span class="spinner"></span><h2>登录成功，正在读取数据库密钥</h2></div>
-      <div class="muted">会往这个微信自己的「文件传输助手」发一条文字和一条语音，触发微信读库，约一分钟。这些消息可以删掉。</div>
+      <div class="muted">会往这个微信自己的「文件传输助手」发一条文字和一条语音，并打开公众号列表。这些消息可以删掉。</div>
+      <div id="kprog" class="muted"></div>
       <pre class="mono" id="klog" style="white-space:pre-wrap;background:var(--gray-50);padding:12px;border-radius:8px;min-height:60px"></pre></div>`);
     try {
       await sleep(8000);
-      const d = await A(id, '/api/keys/refresh', {method: 'POST'});
-      $('#klog').textContent = d.log || '';
+      await watchKeys(id, $('#kprog'), $('#klog'));
     } catch (e) { $('#klog').textContent = '读取密钥失败：' + e.message + '\n可以稍后在账号概览里点「刷新密钥」重试。'; }
     step = 4;
     draw(`<div class="card card-body stack" style="align-items:flex-start"><h2>✓ 添加完成</h2>
@@ -332,7 +347,8 @@ function pageAccount(view, id) {
           <dt>登录</dt><dd>${s.logged_in ? '已登录' : '未登录'}</dd>
           <dt>数据库密钥</dt><dd>${s.keys_ready ? '<span class="badge green">齐全</span>' : '<span class="badge amber">缺</span>'}</dd>
           <dt>图片密钥</dt><dd>${s.img_ready ? '<span class="badge green">有</span>' : '<span class="badge amber">没有（看不了收到的图）</span>'}</dd></dl>
-          <div class="row wrap" style="margin-top:14px"><button class="btn sm" id="keyBtn">刷新密钥</button><button class="btn sm" id="imgKeyBtn">抓图片密钥</button></div></div></div>
+          <div class="row wrap" style="margin-top:14px"><button class="btn sm" id="keyBtn">刷新密钥</button><button class="btn sm" id="imgKeyBtn">抓图片密钥</button></div>
+          <div id="kprog" class="muted small" style="margin-top:8px"></div></div></div>
         <div class="card"><div class="card-head"><h2>机器人</h2><label class="switch"><input type="checkbox" id="botSw" ${s.bot_running ? 'checked' : ''}><span></span></label></div>
           <div class="card-body"><div class="muted small" style="margin-bottom:12px">${s.bot_running ? '正在监听新消息并按规则/人设自动回复' : '已停止：不会自动回复'}</div>
           <div class="row wrap"><a class="btn sm" href="#/a/${id}/bot">机器人与规则</a><a class="btn sm" href="#/a/${id}/persona">人设与画像</a></div></div></div>
@@ -356,8 +372,9 @@ function pageAccount(view, id) {
       busy(b, async () => { await api(`/api/console/accounts/${id}/action`, {method: 'POST', json: {op}}); toast('已执行'); await sleep(2000); loadAccounts(true); });
     });
     $('#keyBtn').onclick = (e) => busy(e.currentTarget, async () => {
-      toast('正在读取密钥，约一分钟…'); const d = await A(id, '/api/keys/refresh', {method: 'POST'});
-      await modal({title: d.ok ? '密钥已刷新' : '还有库缺密钥', body: `<pre class="mono" style="white-space:pre-wrap">${esc(d.log || '')}</pre>`, cancel: ''}); loadAccounts(true);
+      const g = await watchKeys(id, $('#kprog'), null);
+      toast(g.ok ? `密钥齐全（${g.have}/${g.total}）` : `已获取 ${g.have}/${g.total}，还缺：${(g.missing || []).join('、')}`, g.ok ? 'ok' : 'err');
+      loadAccounts(true);
     });
     $('#imgKeyBtn').onclick = (e) => busy(e.currentTarget, async () => {
       toast('会自动点开几个会话让微信显示图片，约半分钟…');
@@ -527,19 +544,46 @@ async function pageChats(view, id) {
     <div class="chat-pane" id="pane"><div class="empty" style="margin:auto"><div class="big">💬</div>选择左边的会话</div></div></div>`;
   let sessions = [], cur = null, quote = null, sig = '';
   const P = (p) => `/a/${id}${p}`;
+  let listSig = '';
   async function loadSessions() {
-    try { sessions = await A(id, '/api/sessions'); drawList(); } catch (e) { $('#items').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+    try {
+      const next = await A(id, '/api/sessions');
+      // 列表没变就别重画:重画会让每一行的头像重新请求。
+      const sig = next.map((x) => [x.username, x.summary, x.last_timestamp, x.unread].join('\t')).join('\n');
+      if (sig === listSig) return;
+      listSig = sig; sessions = next; drawList();
+    } catch (e) { $('#items').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
   }
-  function drawList() {
-    const q = $('#q').value.trim().toLowerCase();
-    const list = sessions.filter((x) => !q || (x.name || '').toLowerCase().includes(q) || (x.username || '').includes(q));
-    $('#items').innerHTML = list.map((x) => `<div class="chat-item ${cur && cur.username === x.username ? 'active' : ''}" data-u="${esc(x.username)}">
+  function sessionRow(x) {
+    if (x.category === 'folder') return `<div class="chat-item" data-folder="1">
+      <div class="avatar" style="display:grid;place-items:center;background:var(--gray-100);font-size:18px">订</div>
+      <div class="grow"><div class="row"><span class="n grow ellipsis">${esc(x.name)}</span><span class="t">${fmtTime(x.last_timestamp)}</span></div>
+      <div class="row"><span class="s grow ellipsis">${esc(x.summary || '')}</span>${x.unread ? `<span class="unread">${x.unread > 99 ? '99+' : x.unread}</span>` : ''}</div></div></div>`;
+    return `<div class="chat-item ${cur && cur.username === x.username ? 'active' : ''}" data-u="${esc(x.username)}">
       <img class="avatar" src="${P('/api/avatar?username=' + encodeURIComponent(x.username))}" onerror="this.style.visibility='hidden'">
       <div class="grow"><div class="row"><span class="n grow ellipsis">${esc(x.name || x.username)}</span><span class="t">${fmtTime(x.last_timestamp)}</span></div>
       <div class="row"><span class="s grow ellipsis">${esc(x.summary || '')}</span>${x.unread ? `<span class="unread">${x.unread > 99 ? '99+' : x.unread}</span>` : ''}</div></div>
-      <button class="greet-btn" data-g="${esc(x.username)}" title="打招呼：可空直接发，或先写想说的内容再生成">👋</button></div>`).join('') || '<div class="empty">没有会话</div>';
-    $$('.chat-item').forEach((el) => el.onclick = () => open(sessions.find((x) => x.username === el.dataset.u)));
+      <button class="greet-btn" data-g="${esc(x.username)}" title="打招呼：可空直接发，或先写想说的内容再生成">👋</button></div>`;
+  }
+  function drawList() {
+    const q = $('#q').value.trim().toLowerCase();
+    const match = (x) => !q || (x.name || '').toLowerCase().includes(q) || (x.username || '').includes(q);
+    const list = sessions.filter((x) => x.category === 'folder' ? (x.children || []).some(match) || match(x) : match(x));
+    $('#items').innerHTML = list.map(sessionRow).join('') || '<div class="empty">没有会话</div>';
+    $$('.chat-item').forEach((el) => el.onclick = () => {
+      if (el.dataset.folder) { const f = sessions.find((x) => x.category === 'folder'); if (f) openFolder(f); return; }
+      open(sessions.find((x) => x.username === el.dataset.u));
+    });
     $$('.greet-btn').forEach((el) => el.onclick = (e) => { e.stopPropagation(); greet(sessions.find((x) => x.username === el.dataset.g)); });
+  }
+  function openFolder(f) {
+    cur = null;
+    $('#pane').innerHTML = `<div class="chat-head"><b>${esc(f.name)}</b><span class="faint small">${(f.children || []).length} 个</span></div>
+      <div class="chat-items" id="folderItems" style="overflow:auto"></div>`;
+    const box = $('#folderItems');
+    box.innerHTML = (f.children || []).map(sessionRow).join('') || '<div class="empty">没有</div>';
+    $$('.chat-item', box).forEach((el) => el.onclick = () => open(f.children.find((x) => x.username === el.dataset.u)));
+    $$('.greet-btn', box).forEach((el) => el.onclick = (e) => { e.stopPropagation(); greet((f.children || []).find((x) => x.username === el.dataset.g)); });
   }
   async function greet(x) {
     if (!x) return;
@@ -683,11 +727,16 @@ async function pageChats(view, id) {
   }
   function renderMsg(m) {
     if (m.type === 10000) return `<div class="sys">${esc(m.content)}</div>`;
+    if (m.type === 47 && m.emoji_url) {
+      const u = safeUrl(m.emoji_url);
+      if (u) return `<div class="msg ${m.is_self ? 'self' : ''}">${m.is_self ? '' : `<img class="avatar sm" src="${P('/api/avatar?username=' + encodeURIComponent(m.sender || cur.username))}" onerror="this.style.visibility='hidden'">`}
+        <img class="emoji" src="${u}" alt="表情" onclick="lightbox(this.src)" onerror="this.replaceWith('[表情]')"></div>`;
+    }
     let body;
-    if (m.type === 3) body = `<img src="${P(`/api/msgimage?chat=${encodeURIComponent(cur.username)}&id=${m.local_id}`)}" onclick="lightbox(this.src)" onerror="this.outerHTML='[图片]'">`;
+    if (m.type === 3) body = `<img src="${P(`/api/msgimage?chat=${encodeURIComponent(cur.username)}&id=${m.local_id}`)}" onclick="lightbox(this.src)" onerror="this.replaceWith('[图片]')">`;
     else if (m.type === 34) body = `<audio controls preload="none" src="${P(`/api/msgvoice?chat=${encodeURIComponent(cur.username)}&id=${m.local_id}`)}" style="height:32px;max-width:220px"></audio><div class="faint small">${esc(m.content)}</div>`;
     else if (m.type === 50) body = `<span class="call-rec">📞 ${esc(String(m.content || '[通话]').replace(/^\[(语音通话|通话)\]\s*/, '') || '通话')}</span>`;
-    else if (m.type === 43) body = `<img src="${P(`/api/msgvideothumb?chat=${encodeURIComponent(cur.username)}&id=${m.local_id}`)}" onerror="this.outerHTML='[视频]'"><div class="faint small">视频</div>`;
+    else if (m.type === 43) body = `<img src="${P(`/api/msgvideothumb?chat=${encodeURIComponent(cur.username)}&id=${m.local_id}`)}" onerror="this.replaceWith('[视频]')"><div class="faint small">视频</div>`;
     else if (m.article && !m.refer) body = cardHtml(m.article);
     else body = linkify(m.content || `[${m.type_name || m.type}]`);
     if (m.refer) body += `<div class="refer">${esc((m.refer.displayname ? m.refer.displayname + '：' : '') + (m.refer.content || ''))}</div>`;
@@ -768,7 +817,13 @@ async function pageChats(view, id) {
   }
   loadSessions();
   const t1 = setInterval(() => loadMsgs(false), 2500), t2 = setInterval(loadSessions, 8000);
-  onLeave(() => { clearInterval(t1); clearInterval(t2); });
+  onLeave(() => {
+    clearInterval(t1); clearInterval(t2);
+    // 换页时停掉还在下的图片。一张本地没有的图，请求会占住这个微信的后台，
+    // 接着点定时任务、机器人规则就一直转圈。
+    const box = $('#msgs');
+    if (box) box.querySelectorAll('img').forEach((img) => { img.onerror = null; img.removeAttribute('src'); });
+  });
 }
 window.lightbox = lightbox;
 

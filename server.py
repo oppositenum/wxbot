@@ -682,11 +682,26 @@ def api_login():
 
 @app.post("/api/keys/refresh")
 def api_keys_refresh():
-    """重新从容器内存提取密钥并解密（微信重启后 key 会变）。"""
-    ok, log = docker_wx.refresh_keys()
-    if ok:
-        do_sync(force=True)
-    return jsonify({"ok": ok, "log": log})
+    """重新从容器内存提取密钥并解密（微信重启后 key 会变）。在后台跑,进度看 /api/keys/progress。"""
+    import threading
+    from core import db_keys
+    if db_keys.progress()["running"]:
+        return jsonify({"ok": True, "started": False, "progress": db_keys.progress()})
+
+    def run():
+        ok, log = docker_wx.refresh_keys()
+        if ok:
+            do_sync(force=True)
+        db_keys._set_progress(done_log=log)
+
+    threading.Thread(target=run, name="keys-refresh", daemon=True).start()
+    return jsonify({"ok": True, "started": True, "progress": db_keys.progress()})
+
+
+@app.get("/api/keys/progress")
+def api_keys_progress():
+    from core import db_keys
+    return jsonify(db_keys.progress())
 
 
 @app.post("/api/keys/capture_img")
@@ -763,6 +778,7 @@ def api_llm_status():
         base, key, model = llm.creds(cfg, p)
         return {"base_url": base, "model": model, "has_key": bool(key)}
     return jsonify({"configured": llm.available(),
+                    "scope": llm.config_scope(),
                     "provider": cfg.get("provider", "claude"),
                     "vision_provider": cfg.get("vision_provider", ""),
                     "tools_provider": cfg.get("tools_provider", ""),
@@ -826,70 +842,29 @@ def api_llm_test():
     return jsonify(out)
 
 
+@app.get("/api/llm/export")
+def api_llm_export():
+    """整份模型配置,给控制台复制到另一个微信。含密钥,只在控制台登录后由服务端读取。"""
+    return jsonify(llm.load_cfg())
+
+
+@app.post("/api/llm/import")
+def api_llm_import():
+    body = request.get_json(force=True, silent=True) or {}
+    if not isinstance(body, dict) or not body.get("provider"):
+        return jsonify({"ok": False, "error": "不是一份模型配置"}), 400
+    llm.save_cfg(body)
+    return jsonify({"ok": True, "configured": llm.available()})
+
+
 @app.post("/api/llm/config")
 def api_llm_config():
     body = request.get_json(force=True, silent=True) or {}
-    cfg = llm.load_cfg()
-    for k in ("provider", "vision_provider", "tools_provider"):
-        choices = llm.PROVIDERS if k == "provider" else ("",) + llm.PROVIDERS
-        if k in body and body[k] not in choices:
-            return jsonify({"error": "不支持的 provider"}), 400
-    if "tools_model" in body and not isinstance(body["tools_model"], str):
-        return jsonify({"error": "工具模型必须是文本"}), 400
-    if "image" in body:
-        sub = body["image"]
-        if not isinstance(sub, dict):
-            return jsonify({"error": "生图配置必须是对象"}), 400
-        follow = (sub.get("follow") or "").strip()
-        if follow not in llm.IMAGE_FOLLOWS:
-            return jsonify({"error": "不支持的生图中转"}), 400
-        quality = (sub.get("quality") or "").strip()
-        if quality and quality not in llm.IMAGE_QUALITIES:
-            return jsonify({"error": "不支持的生图质量"}), 400
-        if sub.get("model") is not None and not isinstance(sub.get("model"), str):
-            return jsonify({"error": "生图模型必须是文本"}), 400
-        cur = cfg.get("image") if isinstance(cfg.get("image"), dict) else {}
-        if "follow" in sub:
-            cur["follow"] = follow
-        if sub.get("base_url") is not None:
-            cur["base_url"] = sub["base_url"].strip()
-        if sub.get("model") is not None:
-            cur["model"] = sub["model"].strip()
-        if quality:
-            cur["quality"] = quality
-        if sub.get("api_key"):
-            cur["api_key"] = sub["api_key"].strip()
-        cfg["image"] = cur
-        cfg["image_model"] = cur.get("model") or cfg.get("image_model", "")
-        if cur.get("quality"):
-            cfg["image_quality"] = cur["quality"]
-    for k in ("tools_provider", "tools_model"):
-        if k in body:
-            cfg[k] = body[k].strip()
-    for k in ("grok_reasoning_effort", "gpt_reasoning_effort"):
-        if k in body:
-            v = (body[k] or "").strip().lower()
-            if v not in llm.REASONING_EFFORTS:
-                return jsonify({"error": "不支持的 reasoning：" + v}), 400
-            cfg[k] = v
-    for k in ("provider", "vision_provider", "proxy", "max_tokens", "temperature"):
-        if k in body:
-            cfg[k] = body[k]
-    # 独立中转：claude / gpt / grok 各存 base_url/api_key/model；key 留空则不覆盖旧值
-    for p in llm.PROVIDERS:
-        sub = body.get(p)
-        if isinstance(sub, dict):
-            cur = cfg.get(p) if isinstance(cfg.get(p), dict) else {}
-            if sub.get("base_url") is not None:
-                cur["base_url"] = sub["base_url"].strip()
-            if sub.get("model"):
-                cur["model"] = sub["model"].strip()
-            if sub.get("api_key"):           # 只有填了才更新，留空保留原 key
-                cur["api_key"] = sub["api_key"].strip()
-            cfg[p] = cur
-    with open(llm.CONFIG_FILE, "w", encoding="utf-8") as f:
-        json.dump(cfg, f, ensure_ascii=False, indent=2)
-    return jsonify({"ok": True, "configured": llm.available()})
+    try:
+        llm.apply_config(llm.load_cfg(), body)
+    except llm.ConfigError as e:
+        return jsonify({"error": str(e)}), 400
+    return jsonify({"ok": True, "configured": llm.available(), "scope": "account"})
 
 
 @app.get("/api/personas")
@@ -1445,6 +1420,24 @@ def api_kb_list():
     return jsonify(knowledge.list_docs())
 
 
+@app.get("/api/kb/export")
+def api_kb_export():
+    """全部知识库块,给另一个微信号导入。"""
+    from core import knowledge
+    return jsonify({"docs": knowledge.export_docs()})
+
+
+@app.post("/api/kb/import_docs")
+def api_kb_import_docs():
+    from core import knowledge
+    b = request.get_json(force=True, silent=True) or {}
+    docs = b.get("docs")
+    if not isinstance(docs, list):
+        return jsonify({"ok": False, "error": "docs 必须是列表"}), 400
+    n = knowledge.import_docs(docs)
+    return jsonify({"ok": True, "chunks": n})
+
+
 @app.post("/api/kb/add")
 def api_kb_add():
     from core import knowledge
@@ -1884,12 +1877,28 @@ def api_sessions():
         return jsonify({"error": str(e)}), 409
     ss = [s for s in ss if not _is_holder(s["username"])]   # 去掉折叠占位重复项
     nm = _name_map()
+    chats, others = [], []
     for s in ss:
         info = nm.get(s["username"], {})
         s["name"] = info.get("name") or s["username"]
         s["head_url"] = info.get("head")
-        s["category"] = "other" if _is_other(s["username"], s["name"]) else "chat"
-    return jsonify(ss)
+        if _is_other(s["username"], s["name"]):
+            s["category"] = "other"
+            others.append(s)
+        else:
+            s["category"] = "chat"
+            chats.append(s)
+    # 微信主列表是私聊和群,公众号/服务号收在「订阅号」里。这里同样收成一组,
+    # 用其中最新一条的时间插入主列表,不再和私聊按时间混在一起。
+    if others:
+        latest = max(others, key=lambda s: s.get("last_timestamp") or 0)
+        chats.append({"username": "__subscriptions__", "name": "订阅号",
+                      "summary": f"{latest['name']}：{latest.get('summary') or ''}",
+                      "last_timestamp": latest.get("last_timestamp") or 0,
+                      "unread": sum(s.get("unread") or 0 for s in others),
+                      "is_group": False, "category": "folder", "children": others})
+        chats.sort(key=lambda s: s.get("last_timestamp") or 0, reverse=True)
+    return jsonify(chats)
 
 
 @app.get("/send-curl")
@@ -1987,16 +1996,30 @@ def api_direct_send_image():
                 raise direct_send.DirectSendError("bad_path", "path 只能是 /api/upload 返回的路径")
             label = os.path.basename(path)
             kind = None
+        sent_at = time.time()
         if kind == "file":
             row = direct_send.send_file(chat, path, name, label)
+            upload_type = 49
         elif kind in ("video", "voice"):
             row = direct_send.send_video(chat, path, name, ("语音 · " if kind == "voice" else "") + label)
+            upload_type = 43
         elif kind == "image":
             row = direct_send.send_image(chat, path, name, label)
+            upload_type = 3
         else:
             row = direct_send.send_media(chat, path, name, label)
+            upload_type = {"image": 3, "video": 43, "file": 49}.get(row.get("kind"))
+        # 「已交给微信」只是调用返回。图片/视频/文件要等微信上传完,状态 5 是红色感叹号。
+        if upload_type and row.get("ok"):
+            upload = direct_send.wait_upload(chat, upload_type, sent_at)
+            row["upload"] = upload
+            if upload == direct_send.UPLOAD_FAILED:
+                row.update(ok=False, code="wechat_upload_failed",
+                           error="微信上传失败(红色感叹号)。一次失败后,之后的图片/视频/文件都会失败,需要重启微信")
     except direct_send.DirectSendError as e:
         return jsonify(ok=False, code=e.code, error=e.message), 409
+    if row.get("ok") is False:
+        return jsonify(row), 409
     return jsonify(row)
 
 
@@ -2243,7 +2266,14 @@ def api_messages():
     before = request.args.get("before")
     before = int(before) if before else None
     try:
-        decrypt.run(force=False, only=["message", "biz_message"])   # 普通与公众号消息均保持刷新
+        # 已有解密库就先读它。整库重解密(一个号的消息库有几十 MB)放到后台,
+        # 不然每次点开会话都要等解密完,页面一直是空的。
+        if not (os.path.exists(config.decrypted_path("message"))
+                or os.path.exists(config.decrypted_path("biz_message"))):
+            decrypt.run(force=False, only=["message", "biz_message"])
+        else:
+            threading.Thread(target=lambda: decrypt.run(force=False, only=["message", "biz_message"]),
+                             daemon=True).start()
     except Exception:  # noqa: BLE001
         pass
     try:
@@ -2279,17 +2309,22 @@ def nav_js():
 @app.get("/api/avatar")
 def api_avatar():
     username = request.args.get("username", "")
-    data, mime = avatars.get_avatar(username)
+    data, mime = avatars.get_avatar(username) 
+    if not data:
+        data, mime = avatars.cached(username)
     if not data:
         if username == 'newsapp':
             return send_file(os.path.join(config.PROJECT_DIR, 'static', 'news-avatar.svg'))
         info = contacts.all_names().get(username, {})
         url = info.get('head_url') or ''
         if url.startswith(('https://', 'http://')):
-            from flask import redirect
-            return redirect(url)
-        return send_file(os.path.join(config.PROJECT_DIR, 'static', 'avatar-placeholder.svg'))
-    return send_file(io.BytesIO(data), mimetype=mime)
+            data, mime = avatars.fetch_remote(username, url)
+        if not data:
+            return send_file(os.path.join(config.PROJECT_DIR, 'static', 'avatar-placeholder.svg'))
+    resp = send_file(io.BytesIO(data), mimetype=mime)
+    # 头像很少变。浏览器按这个缓存一天,刷新页面不再逐个回微信要。
+    resp.headers["Cache-Control"] = "private, max-age=86400"
+    return resp
 
 
 @app.get("/api/msgimage")
@@ -2299,10 +2334,16 @@ def api_msgimage():
     lid = request.args.get("id")
     if not chat or not lid:
         return Response(status=400)
+    # 本地没有这份图的文件时直接 404。get_msg_image 会把每个候选都读出来用
+    # PIL 量尺寸，一张不存在的图也能拖住工作线程几秒。
+    if not imgdec.image_file_present(chat, int(lid)):
+        return Response(status=404)
     data, mime = imgdec.get_msg_image(chat, int(lid))
     if not data:
         return Response(status=404)
-    return send_file(io.BytesIO(data), mimetype=mime)
+    resp = send_file(io.BytesIO(data), mimetype=mime)
+    resp.headers["Cache-Control"] = "private, max-age=86400"
+    return resp
 
 
 @app.post("/api/harvest")
@@ -2341,7 +2382,9 @@ def api_msgvoice():
     data, mime = media.get_msg_voice(chat, int(lid))
     if not data:
         return Response(status=404)
-    return send_file(io.BytesIO(data), mimetype=mime)
+    resp = send_file(io.BytesIO(data), mimetype=mime)
+    resp.headers["Cache-Control"] = "private, max-age=86400"
+    return resp
 
 
 @app.get("/api/msgvideo")
@@ -2367,7 +2410,9 @@ def api_msgvideothumb():
     data, mime = media.get_msg_video_thumb(chat, int(lid))
     if not data:
         return Response(status=404)
-    return send_file(io.BytesIO(data), mimetype=mime)
+    resp = send_file(io.BytesIO(data), mimetype=mime)
+    resp.headers["Cache-Control"] = "private, max-age=86400"
+    return resp
 
 
 @app.post("/api/send")

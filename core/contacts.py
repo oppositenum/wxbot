@@ -50,7 +50,6 @@ def list_contacts():
             "nick_name": r.get("nick_name"),
             "remark": r.get("remark"),
             "alias": r.get("alias"),
-            "head_url": r.get("small_head_url") or r.get("big_head_url"),
         })
     out.sort(key=lambda x: x["name"])
     return out

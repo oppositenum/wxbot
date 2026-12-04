@@ -305,12 +305,20 @@ def _refresh_keys_local(dbs):
     绝不覆盖/删除已有的密钥(以前扫描失败会把整份 keys.json 清空)。"""
     from core import db_keys
     lines = []
-    log = lines.append
+
+    def log(m):
+        lines.append(m)
+        db_keys._set_progress(log=lines[-12])
     tmp = "/tmp/wxbot_linux_keys.json"
     try:
         os.remove(tmp)
     except OSError:
         pass
+    total = len(db_keys.missing(db_keys.load(), dbs)) + len(
+        [r for r in db_keys.wanted_rels() if r not in db_keys.missing(db_keys.load(), dbs)
+         and len(db_keys._page1(dbs, r)) == db_keys.PAGE])
+    db_keys._set_progress(running=True, total=total, have=total - len(db_keys.missing(db_keys.load(), dbs)),
+                          missing=db_keys.missing(db_keys.load(), dbs), ok=None, log=[])
     r = _exec("python3", "/usr/local/bin/linux_keys.py", dbs, tmp, timeout=120)
     summary = re.search(r"命中\s+(\d+)\s*/\s*(\d+)", r.stdout + r.stderr)
     log("内存扫描:" + (f"命中 {summary.group(1)}/{summary.group(2)}" if summary else "没有结果"))
@@ -322,9 +330,11 @@ def _refresh_keys_local(dbs):
                                               config.CORE_DBS["session"]))
         log(f"hook 抓密钥失败:{e}")
     if need:
-        log("还缺:" + ", ".join(need) + "(在微信里点开几个会话、收发一条消息后再刷新一次)")
+        log("还缺:" + ", ".join(db_keys._LABELS.get(r, r) for r in need))
     else:
         log("所有库的密钥都齐了")
+    have = total - len(need)
+    db_keys._set_progress(running=False, have=have, missing=need, ok=not need, log=lines[-12])
     return ok, "\n".join(lines)[-800:]
 
 

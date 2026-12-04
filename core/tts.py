@@ -106,10 +106,31 @@ def _write(d):
     os.replace(tmp, _path())
 
 
+def _using_global():
+    """本号 tts.json 不存在或是空对象时，音色、默认音色、发送形式走控制台的全局配置。
+    本号只要保存过任意一项，就整份用本号，不再和全局混在一起。
+    公共设置页自己就是全局文件（WXBOT_GLOBAL_HOME=1），不再去读一份「全局」。"""
+    d = _read()
+    if os.environ.get("WXBOT_GLOBAL_HOME") == "1":
+        return False, d
+    return not d, d
+
+
+def _store():
+    use_global, local = _using_global()
+    if not use_global:
+        return local
+    from core import shared_config
+    g = shared_config.load("tts.json")
+    return g if isinstance(g, dict) else {}
+
+
 def get_config(include_hidden=False):
     """{default, send_as, hidden, voices:[{key,label,name,rate,pitch,volume,builtin,changed}]}。用户改动覆盖预设。
-    hidden 里的内置音色不出现在列表里(只隐藏,复刻音色合成失败时仍在后台拿 DEFAULT_KEY 兜底)。"""
-    d = _read()
+    hidden 里的内置音色不出现在列表里(只隐藏,复刻音色合成失败时仍在后台拿 DEFAULT_KEY 兜底)。
+    本号没单独保存过时用全局配置，返回里 scope 标明来源。"""
+    use_global, local = _using_global()
+    d = _store()
     hidden = [k for k in (d.get("hidden") or []) if k in PRESETS]
     custom = d.get("voices") or {}
     voices = []
@@ -125,14 +146,25 @@ def get_config(include_hidden=False):
     default = d.get("default") if d.get("default") in keys else (DEFAULT_KEY if DEFAULT_KEY in keys else keys[0])
     send_as = d.get("send_as") if d.get("send_as") in SEND_AS else "video"
     return {"default": default, "send_as": send_as, "hidden": hidden,
+            "scope": "global" if use_global else "account",
             "voices": voices if include_hidden else shown}
+
+
+def _edit():
+    """改本号配置。还在用全局时，先把全局整份抄到本号，再改，避免一改就把全局音色弄丢。"""
+    use_global, local = _using_global()
+    if use_global:
+        from core import shared_config
+        g = shared_config.load("tts.json")
+        return dict(g) if isinstance(g, dict) and g else dict(local)
+    return local
 
 
 def set_hidden(keys):
     """隐藏这些内置音色(不在 PRESETS 里的 key 忽略);传空列表 = 全部显示。"""
     keys = [k for k in dict.fromkeys(keys or []) if k in PRESETS]
     with _lock:
-        d = _read()
+        d = _edit()
         if keys:
             d["hidden"] = keys
         else:
@@ -156,7 +188,7 @@ def set_send_as(mode):
     if mode not in SEND_AS:
         raise TTSError("bad_param", "发送形式只能是 video(声波视频)、file(mp3 文件)或 voice_bar(语音条)")
     with _lock:
-        d = _read()
+        d = _edit()
         d["send_as"] = mode
         _write(d)
     return get_config()
@@ -201,7 +233,7 @@ def save_voice(key, fields):
         raise TTSError("bad_key", "音色 key 只能用小写字母、数字、下划线")
     clean = _clean(fields or {})
     with _lock:
-        d = _read()
+        d = _edit()
         voices = d.setdefault("voices", {})
         if key in PRESETS:
             clean = {k: x for k, x in clean.items() if PRESETS[key].get(k, "+0%") != x}
@@ -250,7 +282,7 @@ def add_clone_voice(key, label, provider, model, sample, sample_seconds=None, op
     if model not in {m for m, _ in p.models}:
         raise TTSError("bad_param", f"{p.label} 没有这个模型:{model}")
     with _lock:
-        d = _read()
+        d = _edit()
         d.setdefault("voices", {})[key] = {
             "label": (label or key)[:30], "provider": p.id, "model": model, "name": f"{p.id}:{model}",
             "rate": "+0%", "pitch": "+0Hz", "volume": "+0%", "ids": {}, "sample": sample,
@@ -267,7 +299,7 @@ def _slot(p, group, model):
 
 def _set_id(key, slot, vid):
     with _lock:
-        d = _read()
+        d = _edit()
         v = (d.get("voices") or {}).get(key)
         if v is None:
             return
@@ -279,6 +311,29 @@ def _set_id(key, slot, vid):
         _write(d)
 
 
+def _ensure_sample(v):
+    """复刻样本在控制台的数据卷里。本号用全局音色时，按需拉到本地缓存，不写入本号的 tts.json。"""
+    sample = (v or {}).get("sample") or ""
+    if sample and os.path.isfile(sample):
+        return sample
+    key = (v or {}).get("key") or ""
+    if not key:
+        return sample
+    cache = os.path.join(config.WORK_DIR, "voice_clone", "cache", key + ".wav")
+    if os.path.isfile(cache) and os.path.getsize(cache) > 1000:
+        return cache
+    from core import shared_config
+    data = shared_config.fetch_bytes("sample/" + key)
+    if not data:
+        return sample
+    os.makedirs(os.path.dirname(cache), exist_ok=True)
+    tmp = cache + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, cache)
+    return cache
+
+
 def _clone_audio(key, text, log=None):
     """用复刻音色合成,返回 mp3 字节。按 key 轮询;这个 key 所在分组还没有这个音色时用样本复刻一次。"""
     from core import voice_keys, voice_providers
@@ -286,7 +341,7 @@ def _clone_audio(key, text, log=None):
     v = get_voice(key)
     p = voice_providers.get(v["provider"])
     model = v.get("model") or p.default_model
-    sample = v.get("sample") or ""
+    sample = _ensure_sample(v)
 
     def enroll(k, slot):
         if not sample or not os.path.isfile(sample):
@@ -322,9 +377,10 @@ def enroll_now(key, log=None):
     v = get_voice(key)
     p = voice_providers.get(v["provider"])
     model = v.get("model") or p.default_model
+    sample = _ensure_sample(v)
 
     def attempt(k):
-        vid = p.enroll(k["key"], v["sample"], key, model, v.get("opts"))
+        vid = p.enroll(k["key"], sample, key, model, v.get("opts"))
         _set_id(key, _slot(p, k["group"], model), vid)
         return vid
     return voice_keys.run(p.id, attempt, log=log)
@@ -332,7 +388,7 @@ def enroll_now(key, log=None):
 
 def delete_voice(key):
     """自定义音色删掉(复刻音色同时删掉厂商那边各个 key 分组下的音色);内置音色恢复预设。"""
-    v = (_read().get("voices") or {}).get(key) or {}
+    v = (_store().get("voices") or {}).get(key) or {}
     if is_clone(v) and v.get("ids"):
         from core import voice_keys, voice_providers
         p = voice_providers.get(v["provider"])
@@ -347,7 +403,7 @@ def delete_voice(key):
                 except Exception:
                     pass
     with _lock:
-        d = _read()
+        d = _edit()
         (d.get("voices") or {}).pop(key, None)
         if d.get("default") == key and key not in PRESETS:
             d.pop("default", None)
@@ -358,7 +414,7 @@ def delete_voice(key):
 def set_default(key):
     get_voice(key)
     with _lock:
-        d = _read()
+        d = _edit()
         d["default"] = key
         _write(d)
     return get_config()

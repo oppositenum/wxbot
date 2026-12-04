@@ -26,11 +26,147 @@ UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36")
 
 
-def load_cfg():
+def _file_cfg():
     if os.path.exists(CONFIG_FILE):
         with open(CONFIG_FILE, encoding="utf-8") as f:
-            return json.load(f)
-    return {}
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    return None
+
+
+def _configured(cfg):
+    """这份配置里有没有能拿来聊天的密钥。没有就算「这个号还没设置」，改用全局。"""
+    if not isinstance(cfg, dict) or not cfg:
+        return False
+    for p in ("claude", "gpt", "grok"):
+        block = cfg.get(p)
+        if isinstance(block, dict) and (block.get("api_key") or "").strip():
+            return True
+    if (cfg.get("api_key") or "").strip():
+        return True
+    image = cfg.get("image")
+    if isinstance(image, dict) and (image.get("api_key") or "").strip():
+        return True
+    return False
+
+
+def account_configured():
+    """本号 llm_config.json 自己有密钥。全局页要用这个判断要不要盖掉本号。"""
+    try:
+        return _configured(_file_cfg())
+    except (OSError, ValueError):
+        return False
+
+
+def load_cfg():
+    """本号文件有密钥就用本号。没有文件、空文件、或只有模型名没有密钥时，用控制台的全局配置。
+    公共设置页把 WXBOT_GLOBAL_HOME=1，文件本身就是全局，不再去远端读。"""
+    own = None
+    try:
+        own = _file_cfg()
+    except (OSError, ValueError):
+        own = None
+    if _configured(own) or os.environ.get("WXBOT_GLOBAL_HOME") == "1":
+        return own or {}
+    from core import shared_config
+    shared = shared_config.load("llm_config.json")
+    if _configured(shared):
+        return shared
+    return own or {}
+
+
+def config_scope():
+    own = None
+    try:
+        own = _file_cfg()
+    except (OSError, ValueError):
+        own = None
+    if _configured(own):
+        return "account"
+    from core import shared_config
+    if _configured(shared_config.load("llm_config.json")):
+        return "global"
+    return "account" if own else "global"
+
+
+class ConfigError(ValueError):
+    """页面提交的模型配置字段不对。"""
+
+
+def apply_config(cfg, body):
+    """把页面提交合并进 cfg 并写回。密钥留空不覆盖。字段不对时抛 ConfigError。"""
+    if not isinstance(body, dict):
+        raise ConfigError("配置必须是对象")
+    cfg = dict(cfg or {})
+    for k in ("provider", "vision_provider", "tools_provider"):
+        choices = PROVIDERS if k == "provider" else ("",) + PROVIDERS
+        if k in body and body[k] not in choices:
+            raise ConfigError("不支持的 provider")
+    if "tools_model" in body and not isinstance(body["tools_model"], str):
+        raise ConfigError("工具模型必须是文本")
+    if "image" in body:
+        sub = body["image"]
+        if not isinstance(sub, dict):
+            raise ConfigError("生图配置必须是对象")
+        follow = (sub.get("follow") or "").strip()
+        if follow not in IMAGE_FOLLOWS:
+            raise ConfigError("不支持的生图中转")
+        quality = (sub.get("quality") or "").strip()
+        if quality and quality not in IMAGE_QUALITIES:
+            raise ConfigError("不支持的生图质量")
+        if sub.get("model") is not None and not isinstance(sub.get("model"), str):
+            raise ConfigError("生图模型必须是文本")
+        cur = dict(cfg.get("image") if isinstance(cfg.get("image"), dict) else {})
+        if "follow" in sub:
+            cur["follow"] = follow
+        if sub.get("base_url") is not None:
+            cur["base_url"] = sub["base_url"].strip()
+        if sub.get("model") is not None:
+            cur["model"] = sub["model"].strip()
+        if quality:
+            cur["quality"] = quality
+        if sub.get("api_key"):
+            cur["api_key"] = sub["api_key"].strip()
+        cfg["image"] = cur
+        cfg["image_model"] = cur.get("model") or cfg.get("image_model", "")
+        if cur.get("quality"):
+            cfg["image_quality"] = cur["quality"]
+    for k in ("tools_provider", "tools_model"):
+        if k in body:
+            cfg[k] = body[k].strip()
+    for k in ("grok_reasoning_effort", "gpt_reasoning_effort"):
+        if k in body:
+            v = (body[k] or "").strip().lower()
+            if v not in REASONING_EFFORTS:
+                raise ConfigError("不支持的 reasoning：" + v)
+            cfg[k] = v
+    for k in ("provider", "vision_provider", "proxy", "max_tokens", "temperature"):
+        if k in body:
+            cfg[k] = body[k]
+    for p in PROVIDERS:
+        sub = body.get(p)
+        if isinstance(sub, dict):
+            cur = dict(cfg.get(p) if isinstance(cfg.get(p), dict) else {})
+            if sub.get("base_url") is not None:
+                cur["base_url"] = sub["base_url"].strip()
+            if sub.get("model"):
+                cur["model"] = sub["model"].strip()
+            if sub.get("api_key"):
+                cur["api_key"] = sub["api_key"].strip()
+            cfg[p] = cur
+    save_cfg(cfg)
+    return cfg
+
+
+def save_cfg(cfg):
+    """整份写回本号文件。导入别的微信的配置时用,调用方负责内容是一份完整配置。"""
+    parent = os.path.dirname(CONFIG_FILE)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    tmp = CONFIG_FILE + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(cfg, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, CONFIG_FILE)
 
 
 PROVIDERS = ("claude", "gpt", "grok")

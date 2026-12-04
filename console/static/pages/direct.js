@@ -42,7 +42,7 @@
               </div>
               <div class="dr-result small hidden" id="drResult"></div>
             </div></div>
-          <div class="callout blue small">「已交给微信发送」= 微信已经收下这条。文字基本等于发出；图片、视频还要等微信后台上传，有没有真正送达请在手机或「扫码与桌面」里看有没有红色感叹号。音频按「音色与复刻」里的发送形式发成声波视频或 mp3 文件。</div>
+          <div class="callout blue small">文字发出后基本就到了。图片、视频、文件会等微信上传完再报结果：上传失败（手机上是红色感叹号）这里会显示失败。一次上传失败后，之后的图片、视频、文件都会失败，需要重启微信。音频按「音色与复刻」里的发送形式发成声波视频或 mp3 文件。</div>
         </div>
         <div class="card dr-hist"><div class="card-head"><h2>直发记录</h2>
           <div class="seg" id="drScope"><button data-s="all" class="on">全部</button><button data-s="chat">当前对象</button></div></div>
@@ -163,7 +163,8 @@
       try {
         if (f) {
           const fd = new FormData(); fd.append('chat', t.username); fd.append('name', t.name); fd.append('file', f, f.name || 'paste.png');
-          await A(id, '/api/direct/send_image', {method: 'POST', body: fd});
+          const sent = await A(id, '/api/direct/send_image', {method: 'POST', body: fd});
+          if (sent && sent.ok === false) throw new Error(sent.error || '微信上传失败');
           done.push({image: '图片', video: '视频', audio: '语音', file: '文件'}[fileKind(f)]); setFile(null);
         }
         if (content.trim()) {
@@ -220,7 +221,8 @@
       $('#drHist').innerHTML = list.map((x, i) => {
         const [ico, kl] = KIND[x.kind] || ['💬', x.kind || ''];
         const [sl, sc] = SRC[x.source] || [x.source || '', ''];
-        const okTxt = x.ok ? (x.kind === 'revoke' ? '✓ 已撤回' : '✓ 已交给微信') : '✗ ' + (x.error || x.code || '失败');
+        const okTxt = x.ok === false ? '✗ ' + (x.error || x.code || '失败')
+          : (x.kind === 'revoke' ? '✓ 已撤回' : (x.upload === 'pending' ? '✓ 已交给微信，还在上传' : '✓ 已交给微信'));
         const extra = x.seconds ? ` · ${x.seconds} 秒` : x.size ? ` · ${Math.ceil(x.size / 1024)} KB` : '';
         const atTag = x.at && x.at.length ? `<span class="badge">@ ${x.at.length} 人</span>` : '';
         return `<div class="dr-h" data-i="${hist.indexOf(x)}" title="设为发送对象">

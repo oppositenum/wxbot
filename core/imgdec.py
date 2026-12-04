@@ -232,22 +232,45 @@ def image_readable(chat_username, local_id, min_edge=400):
     return max(w, h) >= min_edge
 
 
+_img_roots = None
+
+
+def _image_roots():
+    """图片只在这两个目录里。先记住它们，找不到就不要对整个账号目录做 ** 扫描。
+    一次扫描要走几万个文件，消息页上一张不存在的图就会占住后台好几秒，
+    这时再点定时任务、机器人规则，请求都排在它后面。"""
+    global _img_roots
+    acc = account_dir()
+    if not acc:
+        return []
+    if _img_roots and _img_roots[0] == acc:
+        return _img_roots[1]
+    roots = []
+    for rel in (("cache",), ("msg", "attach")):
+        base = os.path.join(acc, *rel)
+        if not os.path.isdir(base):
+            continue
+        for dirpath, dirnames, _files in os.walk(base):
+            name = os.path.basename(dirpath)
+            if name in ("Bubble", "Img"):
+                roots.append(dirpath)
+                dirnames.clear()
+    _img_roots = (acc, roots)
+    return roots
+
+
 def _dat_paths(h):
     """按本地文件名 hash 找加密 .dat。优先大图 _b.dat，其次缩略图 _t.dat。"""
-    acc = account_dir()
-    if not acc or not h or not re.fullmatch(r'[a-zA-Z0-9_-]{1,96}',h):
+    if not h or not re.fullmatch(r'[a-zA-Z0-9_-]{1,96}', h):
         return []
-    paths=[]
-    for pat in (
-        "/cache/**/Bubble/" + h + "_b.dat",         # 大图(全分辨率)
-        "/cache/**/Bubble/" + h + ".dat",
-        "/msg/attach/**/Img/" + h + "_h.dat",
-        "/msg/attach/**/Img/" + h + "_b.dat",
-        "/msg/attach/**/Img/" + h + ".dat",         # 缩略图
-        "/msg/attach/**/Img/" + h + "_t.dat",
-    ):
-        paths.extend(glob.glob(acc + pat, recursive=True))
-    return list(dict.fromkeys(paths))
+    names = [h + suffix for suffix in ("_b.dat", ".dat", "_h.dat", "_t.dat")]
+    paths = []
+    for root in _image_roots():
+        for name in names:
+            path = os.path.join(root, name)
+            if os.path.isfile(path):
+                paths.append(path)
+    return paths
 
 
 def _find_dat_by_hash(h):
@@ -508,6 +531,24 @@ def _stored_image(chat_username, local_id):
     if not md5 and not rb:
         return None, "no-md5"
     return None, ("no-img-key(点刷新密钥重新抓取)" if not key else "no-dat(该图未下载到本地)")
+
+
+def image_file_present(chat_username, local_id):
+    """本地有没有这份图的文件。只看路径在不在，不解密、不读内容。"""
+    if os.path.isfile(_revoke_cache_path(chat_username, local_id)):
+        return True
+    from core import imgarchive
+    if imgarchive.is_archived(chat_username, local_id):
+        return True
+    h = _resource_basehash(chat_username, local_id)
+    if not h:
+        return False
+    if _dat_paths(h):
+        return True
+    d = _capture_dir()
+    return bool(d and any(os.path.isfile(os.path.join(d, h + suffix))
+                          for suffix in ('.jpg', '.png', '.jpeg', '.webp', '.gif',
+                                         '_h.dat', '_b.dat', '.dat', '_t.dat')))
 
 
 def get_msg_image(chat_username, local_id):

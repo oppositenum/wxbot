@@ -65,6 +65,23 @@ def wanted_rels():
     return list(dict.fromkeys(list(config.CORE_DBS.values()) + list(EXTRA_DBS)))
 
 
+_LABELS = {
+    "contact/contact.db": "联系人", "message/message_0.db": "消息",
+    "session/session.db": "会话", "head_image/head_image.db": "头像",
+    "hardlink/hardlink.db": "图片映射", "message/media_0.db": "语音",
+    "message/message_resource.db": "视频", "message/biz_message_0.db": "公众号",
+}
+_progress = {"running": False, "total": 0, "have": 0, "missing": [], "log": [], "ok": None}
+
+
+def progress():
+    return dict(_progress, missing=[_LABELS.get(r, r) for r in _progress["missing"]])
+
+
+def _set_progress(**kw):
+    _progress.update(kw)
+
+
 def _page1(db_storage, rel):
     try:
         with open(os.path.join(db_storage, rel), "rb") as f:
@@ -274,6 +291,16 @@ def trigger_reads(log=print, need=None):
         except Exception as e:  # noqa: BLE001 直发不可用时只是少触发几个库
             log(f"发{name}失败:{e}")
         time.sleep(2)
+    if need is None or config.CORE_DBS["biz_message"] in need:
+        try:
+            from core import docker_wx
+            r = docker_wx._exec("python3", "/usr/local/bin/wx_send.py", "justopen", "公众号", timeout=40)
+            if r.returncode == 0:
+                log("已打开公众号列表(触发微信读公众号库)")
+            else:
+                log("打开公众号列表失败:" + ((r.stderr or r.stdout or "").strip()[:120]))
+        except Exception as e:  # noqa: BLE001 打不开就等下次刷新,不影响其它库
+            log(f"打开公众号列表失败:{e}")
     if need is not None and config.CORE_DBS["msgres"] not in need:
         return
     subprocess.run(ff + ["-f", "lavfi", "-i", "testsrc=size=320x240:rate=15", "-f", "lavfi",
@@ -305,6 +332,7 @@ def refresh(db_storage, linux_keys_out=None, secs=60, trigger=True, log=print):
                       log=log)
         merge(got)
         need = missing(load(), db_storage)
+        _set_progress(have=_progress["total"] - len(need), missing=need)
     elif need:
         log("这个微信版本不支持 hook 抓密钥,缺的库只能等内存扫描")
     core_ok = not any(rel in need for rel in (config.CORE_DBS["message"], config.CORE_DBS["contact"],

@@ -351,6 +351,18 @@ def _voip_label(content):
     return f"[{kind}] {text}".strip()
 
 
+_EMOJI_URL_RE = re.compile(r'cdnurl\s*=\s*"([^"]+)"')
+
+
+def _emoji_url(content):
+    """表情(type 47)的 cdnurl 是微信图床上的明文 GIF/图片,页面可直接显示。"""
+    m = _EMOJI_URL_RE.search(content or "")
+    if not m:
+        return ""
+    url = m.group(1).replace("&amp;", "&").strip()
+    return url if url.startswith(("http://", "https://")) else ""
+
+
 def _media_placeholder(rtype, content):
     """把媒体类的内容(常是 XML)换成占位符；纯文本原样返回。"""
     c = content or ""
@@ -501,6 +513,11 @@ def get_messages(username, limit=50, before=None):
             "at_all": at_all,
             "quote_me": False,
         }
+        if real_type == 47:
+            url = _emoji_url(body)
+            if url:
+                item["emoji_url"] = url
+            item["content"] = "[表情]"
         if real_type == 34:
             from core.voice_text import from_packed
             transcript = from_packed(d.get("packed_info_data"))

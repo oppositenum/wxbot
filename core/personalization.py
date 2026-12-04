@@ -319,14 +319,18 @@ def resolve_persona(contact, rules=None, rule=None):
 
     p = None
     try:
-        _slug(slug)
+        if slug:
+            _slug(slug)
         p = distill.load_persona(slug) if slug and not error else None
         if p and (not isinstance(p, dict) or not isinstance(p.get('persona'), str) or not p['persona'].strip()):
             p = None
     except (OSError, ValueError, TypeError):
         error = '人设文件不可读或配置损坏'
     if p is None:
-        error = error or ('引用人设不存在或内容无效' if slug else '')
+        # 没有指定人设是新号的正常状态,用内置助手,不报错。
+        # 指定了但文件读不出来,才是配置损坏。
+        if slug:
+            error = error or '引用人设不存在或内容无效'
         p = dict(DEFAULT_PERSONA)
         source = 'fallback' if error else 'builtin'
     p = dict(p, name=p.get('name') or '机器人角色')

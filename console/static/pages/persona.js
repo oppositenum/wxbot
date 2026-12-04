@@ -24,7 +24,20 @@
   let lastTab = 'lib';
   const dt = (ts) => ts ? new Date(ts * 1000).toLocaleString('zh-CN', {hour12: false}) : '—';
   const isGroup = (u) => String(u || '').endsWith('@chatroom');
-  const av = (id, u, cls = 'sm') => `<img class="avatar ${cls}" src="/a/${id}/api/avatar?username=${encodeURIComponent(u)}" onerror="this.style.visibility='hidden'">`;
+  // 先不给 src。列表一次有几百人,全部立刻请求会把打开这个页面拖住。
+  // 滚到眼前再填 src,浏览器按缓存头用本地的,没有的才回微信要。
+  const av = (id, u, cls = 'sm') => `<img class="avatar ${cls}" data-av="/a/${id}/api/avatar?username=${encodeURIComponent(u)}" alt="" onerror="this.style.visibility='hidden'">`;
+  const armAvatars = (root) => {
+    if (!root || !('IntersectionObserver' in window)) {
+      $$('[data-av]', root).forEach((img) => { img.src = img.dataset.av; img.removeAttribute('data-av'); });
+      return;
+    }
+    const io = new IntersectionObserver((ents) => ents.forEach((en) => {
+      if (!en.isIntersecting) return;
+      en.target.src = en.target.dataset.av; en.target.removeAttribute('data-av'); io.unobserve(en.target);
+    }), {root: root.closest('.ps-list') || null, rootMargin: '200px'});
+    $$('[data-av]', root).forEach((img) => io.observe(img));
+  };
   const spin = '<div class="empty"><span class="spinner" style="margin:auto"></span></div>';
 
   WXPAGES.persona = async (view, id) => {
@@ -206,6 +219,7 @@
         const items = cat.contacts.filter((c) => !q || [c.remark, c.name, c.nick_name, c.username, c.alias].some((x) => String(x || '').toLowerCase().includes(q)) || c.username === curContact);
         $('#cList').innerHTML = items.map((c) => `<div class="chat-item ${c.username === curContact ? 'active' : ''}" data-u="${esc(c.username)}">${av(id, c.username)}
           <div class="grow"><div class="n ellipsis">${esc(c.remark || c.name || c.nick_name || c.username)}</div><div class="s ellipsis">${isGroup(c.username) ? '群 · ' : ''}${esc(c.username)}</div></div></div>`).join('') || '<div class="empty">没有匹配的</div>';
+        armAvatars($('#cList'));
         $$('#cList [data-u]').forEach((el) => el.onclick = () => { curContact = el.dataset.u; draw(); contactDetail(); });
       };
       $('#cq').oninput = draw;
@@ -484,6 +498,7 @@
         $('#prList').innerHTML = profs.map((p) => `<div class="chat-item ${p.wxid === curProfile ? 'active' : ''}" data-w="${esc(p.wxid)}">${av(id, p.wxid)}
           <div class="grow"><div class="row"><span class="n ellipsis grow">${esc(p.name || p.wxid)}</span><span class="t">${p.facts} 条</span></div>
           <div class="s ellipsis">${esc(p.summary || '暂无摘要')}</div></div></div>`).join('') || '<div class="empty">还没学到画像。可以打开自动抽，或「立刻抽某个会话」。</div>';
+        armAvatars($('#prList'));
         $$('#prList [data-w]').forEach((el) => el.onclick = () => { curProfile = el.dataset.w; list(); profDetail(); });
       };
       if (!profs.some((p) => p.wxid === curProfile)) curProfile = (profs[0] || {}).wxid || '';
@@ -557,6 +572,7 @@
         const cs = await A(id, '/api/distill/candidates', {method: 'POST', json: {group: g}});
         $('#dCands').innerHTML = cs.length ? cs.map((c, i) => `<div class="chat-item">${av(id, c.wxid)}<div class="grow"><div class="n ellipsis">${esc(c.name)}</div><div class="s ellipsis">${c.count} 条发言 · ${esc(c.wxid)}</div></div>
           <button class="btn sm ${c.count < 20 ? '' : 'primary'}" data-dc="${i}" ${c.count < 20 ? 'disabled title="发言少于 20 条"' : ''}>蒸馏</button></div>`).join('') : '<div class="faint small">这个群没有发言记录</div>';
+        armAvatars($('#dCands'));
         $$('[data-dc]').forEach((b) => b.onclick = () => { const c = cs[+b.dataset.dc]; run(b, `蒸馏「${c.name}」？`, '/api/distill/run', {group: g, wxid: c.wxid, name: c.name}); });
       });
       $('#dPrivBtn').onclick = (e) => {

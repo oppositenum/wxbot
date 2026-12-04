@@ -809,9 +809,11 @@ def similar_names(display):
 # 下面的位置都相对主窗口左上角(主窗口默认 502,206,916x666;实际位置每次现查)
 HEADER_OFF = (318, 39, 460, 40)          # 聊天标题
 LIST_OFF = (120, 84, 190, 580)           # 会话列表的名字那一列(不含头像,头像会被认成怪字)
-CALL_OFF = (846, 58)                     # 聊天右上角电话图标
-VOICE_OFF = (761, 98)                    # 弹出菜单「语音通话」
-WIN = {"x": 502, "y": 206}
+# 右上角的电话图标和弹出菜单是贴着窗口【右边缘】排的,不是贴左边缘:夏以昼的窗口 916 宽,新号(辛巴)
+# 880 宽,从左边量的偏移在窄窗口里会点到旁边的「…」(聊天信息)。所以存的是「离右边缘多远」。
+CALL_R = (69, 58)                        # 聊天右上角电话图标:(离右边缘, 离窗口顶)
+VOICE_R = (152, 98)                      # 弹出菜单「语音通话」
+WIN = {"x": 502, "y": 206, "w": 916, "h": 666}
 
 
 def main_window():
@@ -824,7 +826,7 @@ def main_window():
             m = re.search(r"Position: (\d+),(\d+).*?Geometry: (\d+)x(\d+)", g, re.S)
             if not m or int(m.group(3)) < 800:
                 continue
-            WIN.update(x=int(m.group(1)), y=int(m.group(2)))
+            WIN.update(x=int(m.group(1)), y=int(m.group(2)), w=int(m.group(3)), h=int(m.group(4)))
             if _drawn():
                 return WIN["x"], WIN["y"]
         # 托盘图标:缩到托盘 / 最小化的主窗口只有它叫得出来(wmctrl、windowmap 都不行)。
@@ -853,6 +855,11 @@ def _drawn():
 
 def _abs(off):
     return (WIN["x"] + off[0], WIN["y"] + off[1]) + tuple(off[2:])
+
+
+def _abs_r(off):
+    """贴右边缘的元素:off = (离窗口右边缘, 离窗口顶)。"""
+    return (WIN["x"] + WIN["w"] - off[0], WIN["y"] + off[1])
 
 
 def header_text(out_dir):
@@ -898,15 +905,18 @@ def dial(before, log, out_dir):
         if not main_window():
             log("dial_failed", why="找不到主窗口")
             return False
-        click(*_abs(CALL_OFF))
+        click(*_abs_r(CALL_R))
         time.sleep(0.8)
         p = os.path.join(out_dir, f"dial_menu_{attempt}.png")
         shot(p)
-        mx, my = _abs(VOICE_OFF)
+        mx, my = _abs_r(VOICE_R)
         menu = ocr(p, (mx - 70, my - 22, 200, 80), scale=2).replace(" ", "")
         if "语音" not in menu:
             log("dial_retry", why="没看到「语音通话」菜单", ocr=menu[:40], attempt=attempt)
-            sh("xdotool", "key", "Escape")
+            # 收起可能弹出的菜单/面板:点标题栏左侧的空白处。不能按 Esc——这个微信里 Esc 会把整个
+            # 主窗口收进托盘,下一轮就「找不到主窗口」(辛巴 12:17 那通就是这么挂的)。
+            click(WIN["x"] + 400, WIN["y"] + 58)
+            time.sleep(0.4)
             continue
         click(mx, my)
         for _ in range(25):

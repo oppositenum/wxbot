@@ -3,15 +3,12 @@
 V2: [\\x07\\x08V2\\x08\\x07][aes_size u32][xor_size u32][pad] + AES段 + 明文段 + XOR段
 AES-128-ECB(图片密钥) 解前段；末尾 xor_size 字节每字节 ^0x88。
 """
-import collections
 import glob
 import hashlib
 import json
 import os
 import re
-import subprocess
 import sys
-import threading
 
 from Crypto.Cipher import AES
 
@@ -59,42 +56,6 @@ def _tail_byte(head):
     return 0xD9                                          # 默认按 JPEG
 
 
-# ---- wxgf:微信自家的图片容器,里面是一帧 HEVC(H.265) ----
-# 微信会把相当一部分图片(手机截图、长图等)存成 wxgf,解 AES/XOR 之后头是 "wxgf"(77 78 67 66)而不是
-# JPEG/PNG,PIL 不认识,于是这类图一律显示不出来(夏以昼 611 个图片文件里 158 个、辛巴 11 个)。
-# 载荷从第一个 HEVC 起始码(00 00 00 01)开始,交给 ffmpeg 的 hevc 解码器取一帧转 PNG。
-_wxgf_cache = collections.OrderedDict()      # sha1(wxgf) -> PNG bytes 或 None(解不了,别反复起 ffmpeg)
-_wxgf_lock = threading.Lock()
-_WXGF_CACHE_MAX = 48
-
-
-def wxgf_to_png(blob):
-    """wxgf → PNG 字节;不是 wxgf 或解不了返回 None。结果带小缓存(控制台会反复取同一张图)。"""
-    if not blob or blob[:4] != b"wxgf":
-        return None
-    k = hashlib.sha1(blob).digest()
-    with _wxgf_lock:
-        if k in _wxgf_cache:
-            _wxgf_cache.move_to_end(k)
-            return _wxgf_cache[k]
-    png = None
-    i = blob.find(b"\x00\x00\x00\x01")
-    if i >= 0:
-        try:
-            r = subprocess.run(["ffmpeg", "-loglevel", "error", "-f", "hevc", "-i", "pipe:0",
-                                "-frames:v", "1", "-f", "image2", "-c:v", "png", "pipe:1"],
-                               input=blob[i:], capture_output=True, timeout=20)
-            if r.returncode == 0 and r.stdout[:4] == b"\x89PNG":
-                png = r.stdout
-        except (OSError, subprocess.SubprocessError):
-            png = None
-    with _wxgf_lock:
-        _wxgf_cache[k] = png
-        while len(_wxgf_cache) > _WXGF_CACHE_MAX:
-            _wxgf_cache.popitem(last=False)
-    return png
-
-
 def decrypt_dat(data, key):
     """Decode V2's padded AES prefix, plaintext middle and XOR tail.
 
@@ -125,10 +86,7 @@ def decrypt_dat(data, key):
     if xor_size:
         xk = data[-1] ^ _tail_byte(out[:8])
         out += bytes(b ^ xk for b in body[middle_end:])
-    out = bytes(out)
-    if out[:4] == b"wxgf":                               # 微信自家的 HEVC 容器:转成 PNG,转不了就原样返回
-        out = wxgf_to_png(out) or out
-    return out
+    return bytes(out)
 
 
 _MD5_RE = re.compile(r'md5\s*=\s*"([0-9a-fA-F]{32})"')

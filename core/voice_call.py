@@ -827,9 +827,16 @@ def main_window():
             WIN.update(x=int(m.group(1)), y=int(m.group(2)))
             if _drawn():
                 return WIN["x"], WIN["y"]
-        click(1731, 13)                      # 托盘图标:缩到托盘 / 最小化的主窗口只有它叫得出来(wmctrl、windowmap 都不行)
+        # 托盘图标:缩到托盘 / 最小化的主窗口只有它叫得出来(wmctrl、windowmap 都不行)。
+        # 位置是离屏幕右缘 ~189 像素(1920 宽→1731,1360 宽的新号→1172),不能写死绝对坐标。
+        click(_screen_width() - 189, 13)
         time.sleep(1.5)
     return None
+
+
+def _screen_width():
+    m = re.search(r"(\d+)\s+(\d+)", sh("xdotool", "getdisplaygeometry"))
+    return int(m.group(1)) if m else 1920
 
 
 def _drawn():
@@ -930,9 +937,22 @@ def ensure_chat_open(username, display, log, out_dir, allow_precall=True):
             if name_matches(display, head, others=others):
                 log("chat_open", how="list", header=head)
                 return True
+    # 列表里没有(不在可见范围)→ 像发消息一样用搜索框直开:按唯一微信号/备注搜、回车开首个匹配,
+    # 再用标题 OCR 核对。直发模式下「先发一句顶上来」不会动界面,所以这一招不能省。
+    from core import docker_wx, sender
+    try:
+        query, _loc = sender.search_key(username, display)
+        if query and docker_wx.open_chat(query):
+            time.sleep(0.8)
+            head = header_text(out_dir)
+            if name_matches(display, head, others=others):
+                log("chat_open", how="search", query=query, header=head)
+                return True
+            log("chat_open_search_mismatch", query=query, header=head)
+    except Exception as e:  # noqa: BLE001
+        log("chat_open_search_error", err=str(e)[:200])
     s = load_settings()
     if allow_precall and s.get("precall_text"):
-        from core import sender
         r = sender.send_text(display, s["precall_text"], chat_username=username)
         log("precall_text", status=r.get("status"), reason=r.get("reason"))
         time.sleep(2.5)

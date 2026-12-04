@@ -9,6 +9,9 @@ import time
 
 DISPLAY = ":0"
 MAIN_WINDOW_NAMES = ("微信", "WeChat", "Weixin")
+# 侧栏搜索框的竖直位置(相对窗口顶)。以前写死 +43,正好卡在搜索框上沿外 1 像素:1920x1080 的号
+# 因点击热区略大还能点中,1360x900 的新号(辛巴)就点空了、搜索根本没输入。取框的竖直中心更稳。
+SEARCH_DY = 57
 
 
 def x(*args, **kw):
@@ -54,7 +57,10 @@ def win_geom(wid):
 
 
 def set_clip_text(s):
+    # xclip 会留一个守护进程一直持有剪贴板;必须把它的 stdout/stderr 丢掉,否则它会攥着调用方的
+    # 输出管道不放,subprocess.run(capture_output=True) 就等不到 EOF 一直超时(本地模式的新号卡在这)。
     p = sp.Popen(["xclip", "-selection", "clipboard"], stdin=sp.PIPE,
+                 stdout=sp.DEVNULL, stderr=sp.DEVNULL,
                  env={"DISPLAY": DISPLAY, "PATH": "/usr/bin:/bin"})
     p.communicate(s.encode("utf-8"))
 
@@ -64,6 +70,7 @@ def set_clip_image(path):
     if path.lower().endswith((".jpg", ".jpeg")):
         mt = "image/jpeg"
     sp.run(["xclip", "-selection", "clipboard", "-t", mt, "-i", path],
+           stdout=sp.DEVNULL, stderr=sp.DEVNULL,
            env={"DISPLAY": DISPLAY, "PATH": "/usr/bin:/bin"})
 
 
@@ -76,7 +83,7 @@ def open_chat(wid, name):
     time.sleep(0.5)
     px, py, w, h = win_geom(wid)
     # 直接点侧栏搜索框(顶部，会话列表上方)——不用 Ctrl+F(有些版本是"聊天内搜索")
-    x("xdotool", "mousemove", str(px + 131), str(py + 43), "click", "1")
+    x("xdotool", "mousemove", str(px + 131), str(py + SEARCH_DY), "click", "1")
     time.sleep(0.35)
     key("ctrl+a")
     time.sleep(0.1)
@@ -130,7 +137,7 @@ def search_query(name):
     x("xdotool", "windowactivate", "--sync", wid)
     time.sleep(0.4)
     px, py, _w, _h = win_geom(wid)
-    x("xdotool", "mousemove", str(px + 131), str(py + 43), "click", "1")
+    x("xdotool", "mousemove", str(px + 131), str(py + SEARCH_DY), "click", "1")
     time.sleep(0.35)
     key("ctrl+a"); time.sleep(0.1); key("Delete"); time.sleep(0.15)
     set_clip_text(name)          # 剪贴板粘贴，避免 xdotool type 丢首字符

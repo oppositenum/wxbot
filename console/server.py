@@ -110,7 +110,7 @@ PUBLIC = ("/ui/login.html", "/ui/app.css", "/ui/login.js", "/ui/bundle.css", "/u
           "/api/console/login", "/api/console/auth", "/favicon.ico", "/novnc/package.json")
 # 各微信容器用自己的后台账号密码来读全局配置。浏览器走登录 cookie，不走这里。
 GLOBAL_READ = re.compile(
-    r"^/api/console/global/(tts\.json|voice_keys\.json|llm_config\.json|sample/[a-z0-9_]{1,32})$")
+    r"^/api/console/global/(tts\.json|voice_keys\.json|llm_config\.json|net\.json|sample/[a-z0-9_]{1,32})$")
 
 
 @web.middleware
@@ -680,9 +680,7 @@ async def api_create(request):
         # 本号没单独保存音色 / 大模型时，去控制台读全局配置。控制台容器名在 wxbot-net 上可解析。
         "WXBOT_CONSOLE": os.environ.get("WXBOT_CONSOLE_URL", "http://wxbot-console:5090"),
     }
-    for k in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "no_proxy", "NO_PROXY"):
-        if os.environ.get(k):
-            env[k] = os.environ[k]
+    # 不再把代理环境变量透传给新容器:项目一律直连(见 config.py)。微信自己支持配置代理,要用就在微信里配。
     body = {
         "Image": image, "Hostname": f"ubuntu-pc-{n}",
         "Env": [f"{k}={v}" for k, v in env.items()],
@@ -713,7 +711,7 @@ async def api_create(request):
 # 本号已经有自己的文件时，读到的全局配置不会盖掉它（各容器自己判断）。
 
 GLOBAL_DIR = DATA / "global"
-GLOBAL_FILES = {"tts.json": "tts.json", "voice_keys.json": "voice_keys.json", "llm_config.json": "llm_config.json"}
+GLOBAL_FILES = {"tts.json": "tts.json", "voice_keys.json": "voice_keys.json", "llm_config.json": "llm_config.json", "net.json": "net.json"}
 
 
 def _global_file(name):
@@ -974,7 +972,6 @@ async def api_global_llm_get(request):
                 "tool_route": llm.route_info(cfg, "tools"),
                 "image": llm.image_info(cfg),
                 "route_diagnostics": [],
-                "proxy": cfg.get("proxy", ""),
                 "grok_reasoning_effort": llm.reasoning_effort("grok", cfg) or "low",
                 "gpt_reasoning_effort": llm.reasoning_effort("gpt", cfg) or "low",
                 "reasoning_efforts": list(llm.REASONING_EFFORTS),
@@ -1034,6 +1031,7 @@ async def api_action(request):
             await docker.exec(acct["container"], ["bash", "-lc",
                               "pkill -x wechat; for i in $(seq 1 10); do pgrep -x wechat >/dev/null || break; sleep 1; done; "
                               "export DISPLAY=:0 XDG_RUNTIME_DIR=/tmp/runtime-$(id -u); cd ~; "
+                              "unset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY; "
                               "nohup wechat >/dev/null 2>&1 &"])
         elif op == "enter_wechat":
             # 4.1.13 重启后的「进入微信」按钮(1920x1080 屏幕上登录框居中)

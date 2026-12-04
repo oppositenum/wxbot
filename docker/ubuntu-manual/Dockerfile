@@ -57,7 +57,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev \
     && sha=$(sha256sum /opt/wechat/wechat | cut -d' ' -f1) \
     && if PYTHONPATH=/app python3 /tmp/wxd/gen_offsets.py "$sha" > /tmp/wxd/wxdirect_offsets.h 2>/tmp/wxd/err; then \
          gcc -shared -fPIC -O2 -I/tmp/wxd -o /opt/wxbot/libwxdirect.so /tmp/wxd/wxdirect.c -lpthread \
-         && printf '#!/bin/sh\nexport LD_PRELOAD=/opt/wxbot/libwxdirect.so${LD_PRELOAD:+:$LD_PRELOAD}\nexec /opt/wechat/wechat "$@"\n' > /usr/local/bin/wechat \
+         && printf '#!/bin/sh\nexport LD_PRELOAD=/opt/wxbot/libwxdirect.so${LD_PRELOAD:+:$LD_PRELOAD}\nunset http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY\nexec /opt/wechat/wechat "$@"\n' > /usr/local/bin/wechat \
          && chmod 0755 /usr/local/bin/wechat \
          && echo "wxdirect: built for $sha"; \
        else echo "wxdirect: no profile for $sha, native direct disabled"; cat /tmp/wxd/err || true; fi \

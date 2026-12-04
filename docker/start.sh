@@ -8,6 +8,10 @@ mkdir -p "$STATE_DIR" "$RUNTIME_DIR" "$HOME/Desktop" /app/accounts /app/work
 chmod 700 "$RUNTIME_DIR"
 export XDG_RUNTIME_DIR="$RUNTIME_DIR"
 
+# 一律直连,不走代理:Docker 会把宿主机的 HTTP_PROXY 注入容器,而微信流量被转去代理出口(异国 IP)会反复上传失败、触发风控。
+unset http_proxy https_proxy all_proxy ftp_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY FTP_PROXY 2>/dev/null || true
+export no_proxy="*" NO_PROXY="*"
+
 # 关容器后 /tmp/.X0-lock 常会留下，Xvfb 再起会 Fatal 并让整个容器退出。
 disp="${DISPLAY#:}"
 rm -f "/tmp/.X${disp}-lock" "/tmp/.X11-unix/X${disp}"

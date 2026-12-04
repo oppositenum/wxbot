@@ -104,9 +104,7 @@
           <div class="field"><label>独立 Base URL</label><input class="input" id="imgBase" value="${esc(!img.follow ? img.base_url || '' : '')}" placeholder="https://…"></div>
           <div class="field"><label>独立 API Key</label><input class="input" type="password" autocomplete="new-password" id="imgKey" placeholder="${img.has_key ? '已保存（不显示），留空不改' : '填入密钥'}"></div>
         </div>
-        <details class="ai-adv"><summary>高级</summary>
-          <div class="field" style="margin-top:10px;max-width:520px"><label>代理</label><input class="input" id="llmProxy" value="${esc(llm.proxy || '')}" placeholder="留空 = 不走代理，例如 http://127.0.0.1:7890"></div>
-        </details>
+        <div class="muted small" style="margin-top:10px">网络：本项目一律直连，不走任何代理（微信自己支持配置代理，要用请在微信里设置）。大模型请求直接发到上面配置的中转地址。</div>
       </div></div>
 
       <div class="card hidden" id="testCard"><div class="card-head"><h2>连接测试</h2><span class="faint small">每套发一句「OK」再看一张小图，不会给任何人发消息</span></div><div class="card-body" id="testBody"></div></div>
@@ -156,7 +154,7 @@
 
     $('#aiSave').onclick = (e) => busy(e.currentTarget, async () => {
       const v = (p, f) => { const el = $(`[data-p="${p}"][data-f="${f}"]`); return el ? el.value.trim() : ''; };
-      const body = {provider, vision_provider: $('#visProv').value, proxy: $('#llmProxy').value.trim(),
+      const body = {provider, vision_provider: $('#visProv').value, 
         gpt_reasoning_effort: v('gpt', 'reason') || 'low', grok_reasoning_effort: v('grok', 'reason') || 'low'};
       if (hasToolRoute) { body.tools_provider = $('#toolsProv').value; body.tools_model = $('#toolsModel').value.trim(); }
       for (const p of ['claude', 'gpt', 'grok']) {

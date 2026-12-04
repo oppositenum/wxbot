@@ -140,7 +140,7 @@ def apply_config(cfg, body):
             if v not in REASONING_EFFORTS:
                 raise ConfigError("不支持的 reasoning：" + v)
             cfg[k] = v
-    for k in ("provider", "vision_provider", "proxy", "max_tokens", "temperature"):
+    for k in ("provider", "vision_provider", "max_tokens", "temperature"):
         if k in body:
             cfg[k] = body[k]
     for p in PROVIDERS:
@@ -332,11 +332,9 @@ def _request_route(provider, model, phase, request_id):
     logging.getLogger(__name__).info("llm_route %s", json.dumps(rec, ensure_ascii=False))
 
 
-def _opener(proxy):
-    if proxy:
-        h = urllib.request.ProxyHandler({"http": proxy, "https": proxy})
-        return urllib.request.build_opener(h)
-    return urllib.request.build_opener()
+def _opener(proxy=None):
+    """一律直连。proxy 参数只为兼容旧调用,被忽略(项目禁用代理,见 config.py)。"""
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 REASONING_EFFORTS = ("none", "low", "medium", "high", "xhigh")

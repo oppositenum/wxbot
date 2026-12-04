@@ -4,6 +4,9 @@
 # cleanup so a host reboot or container restart does not exit on a stale :0.
 set -euo pipefail
 umask 077
+# 一律直连,不走代理:Docker 会把宿主机的 HTTP_PROXY 注入容器,而微信流量被转去代理出口(异国 IP)会反复上传失败、触发风控。
+unset http_proxy https_proxy all_proxy ftp_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY FTP_PROXY 2>/dev/null || true
+export no_proxy="*" NO_PROXY="*"
 # Sending scripts look for the Chinese main window title「微信」. Keep the
 # desktop locale Chinese even when the base image lost baked-in ENV.
 export LANG="${LANG:-zh_CN.UTF-8}"

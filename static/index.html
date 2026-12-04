@@ -646,7 +646,6 @@ async function renderAI(){
       <input id="imgKey" placeholder="独立 API key（留空=不改 / 跟随中转）" style="width:100%;margin-bottom:4px;padding:5px">
       <div class="sub">当前：${escape_((llm.image&&(llm.image.follow||'独立'))||'未配')} / ${escape_((llm.image&&llm.image.model)||'?')} · ${escape_((llm.image&&llm.image.quality)||'')} · ${llm.image&&llm.image.has_key?'🔑':'无 key'}</div>
     </div>
-    <input id="llmProxy" placeholder="代理(可选,留空=不走代理)" style="width:100%;margin-bottom:6px;padding:5px" value="${llm.proxy||''}">
     <button id="llmSave" class="primary">保存 AI 配置</button>
     <button id="llmTest">测试三套</button>
     <div id="llmTestMsg" class="sub" style="margin-top:4px"></div>
@@ -777,7 +776,7 @@ async function renderAI(){
     const body={provider:$("#llmProv").value, vision_provider:$("#llmVis").value,
       grok_reasoning_effort:$("#kReason")?$("#kReason").value:"low",
       gpt_reasoning_effort:$("#gReason")?$("#gReason").value:"low",
-      ...(llm.tool_route ? {tools_provider:$("#llmToolsProv").value, tools_model:$("#llmToolsModel").value.trim()} : {}), proxy:$("#llmProxy").value.trim(),
+      ...(llm.tool_route ? {tools_provider:$("#llmToolsProv").value, tools_model:$("#llmToolsModel").value.trim()} : {}),
       claude:{base_url:$("#cBase").value.trim(), model:$("#cModel").value.trim(), api_key:$("#cKey").value.trim()},
       gpt:{base_url:$("#gBase").value.trim(), model:$("#gModel").value.trim(), api_key:$("#gKey").value.trim()},
       grok:{base_url:$("#kBase").value.trim(), model:$("#kModel").value.trim(), api_key:$("#kKey").value.trim()},

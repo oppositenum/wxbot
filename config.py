@@ -4,6 +4,18 @@ import glob
 import pwd
 import re
 
+# 本项目一律直连,不走任何代理(2026-12-04 决定)。
+# 原因:Docker 会把宿主机配的 HTTP_PROXY 注入每个容器,而微信流量被 Docker Desktop 透明地转给了代理,
+# 实测容器 TCP 出口是马来西亚(UDP 却是本机广州),同一个号同时从两个国家连腾讯,发图上传反复失败,
+# 新号还被风控。微信自己支持配置代理;大模型中转站、DashScope、语音合成都能直连。
+# config 是所有入口(后台/控制台/工具)第一个 import 的模块,在这里清掉,之后任何库(requests、
+# aiohttp、dashscope、edge-tts、urllib)都读不到。
+PROXY_ENV = ("http_proxy", "https_proxy", "all_proxy", "ftp_proxy", "rsync_proxy",
+             "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "FTP_PROXY", "RSYNC_PROXY")
+for _k in PROXY_ENV:
+    os.environ.pop(_k, None)
+os.environ["no_proxy"] = os.environ["NO_PROXY"] = "*"
+
 
 def _real_home():
     """在 sudo 下 ~ 会变成 /var/root，这里回退到真实登录用户的家目录。"""

@@ -788,7 +788,6 @@ def api_llm_status():
                     "private_management_auth": True,
                     "contact_personalization": True,
                     "route_diagnostics": llm.route_diagnostics(),
-                    "proxy": cfg.get("proxy", ""),
                     "grok_reasoning_effort": llm.reasoning_effort("grok", cfg) or "low",
                     "gpt_reasoning_effort": llm.reasoning_effort("gpt", cfg) or "low",
                     "reasoning_efforts": list(llm.REASONING_EFFORTS),

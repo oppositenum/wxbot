@@ -1,7 +1,7 @@
 """Agent 工具实现 + Claude 工具规格。
 
 工具：
-- web_search   联网搜索(DuckDuckGo HTML，无需 key，走 cfg.proxy)
+- web_search   联网搜索(DuckDuckGo HTML，无需 key;默认直连,国内不通时在公共设置→网络配搜索代理)
 - search_history 在某会话的历史消息里检索
 - get_member_profile 查某人的长期画像(core.memory)
 - search_kb    在知识库里检索(core.knowledge, FTS5/BM25)
@@ -51,16 +51,27 @@ SPECS = [
 ]
 
 
-def _proxy_opener(proxy):
+def _proxy_opener(proxy=None):
+    """默认直连(项目禁用代理,见 config.py)。仅 web_search 可在「公共设置 → 网络」里单独配一个搜索代理,
+    其它所有请求(微信、大模型)一律不走。"""
     if proxy:
-        h = urllib.request.ProxyHandler({"http": proxy, "https": proxy})
-        return urllib.request.build_opener(h)
-    return urllib.request.build_opener()
+        return urllib.request.build_opener(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def search_proxy():
+    """公共设置里配的搜索代理;没配返回空。"""
+    try:
+        from core import shared_config
+        p = (shared_config.load("net.json").get("search_proxy") or "").strip()
+    except Exception:  # noqa: BLE001
+        return ""
+    return p if re.match(r"^(https?|socks5h?)://[^\s]+$", p) else ""
 
 
 def web_search(query, cfg=None, k=5):
     cfg = cfg or {}
-    proxy = cfg.get("proxy") or None
+    proxy = search_proxy() or None
     url = "https://html.duckduckgo.com/html/?q=" + urllib.parse.quote(query)
     try:
         req = urllib.request.Request(url, headers={"User-Agent": UA})

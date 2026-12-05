@@ -14,6 +14,7 @@ import threading
 SOCK_PATH = os.environ.get("WXDIRECT_SOCK", "/tmp/wxdirect.sock")
 
 OP_READY, OP_SEND, OP_IMAGE, OP_VIDEO, OP_FILE, OP_VOICE, OP_REVOKE, OP_POLL = 1, 2, 3, 4, 5, 6, 7, 8
+OP_PIN = 9
 
 
 class NativeError(Exception):
@@ -126,6 +127,10 @@ class NativeExports:
         body = bytes([OP_REVOKE]) + _str(r["chat"]) + struct.pack(">Q", int(r["localId"])) \
             + struct.pack(">Q", int(r["createTime"]))
         return self._send_reply(self._call(body))
+
+    def set_top(self, chat, on):
+        """会话置顶/取消置顶(同步到微信账号,和界面右键「置顶」同一条内部路径)。"""
+        return self._send_reply(self._call(bytes([OP_PIN]) + _str(chat) + bytes([1 if on else 0])))
 
     def poll(self):
         d = self._call(bytes([OP_POLL]))

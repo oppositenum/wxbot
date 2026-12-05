@@ -72,6 +72,10 @@ PROFILES = {
             "rowOff": 0x1d8, "rowSet": 0x528, "chat": 0x190, "time": 0x1a8, "localId": 0x1ac,
             "sortSeq": 0x1b0, "flag": 0x1d0, "md5": 0x568, "rowCopy": 0x46b2154, "type": 49, "sub": 57,
         },
+        # 会话置顶/取消置顶(2026-12-05 gdb 抓界面右键「置顶」回溯得到,docs 3.17):
+        #   界面任务 0x6e5abd4 → svcA → svcB → 0x5faa8b8(x8=联系人服务) → SetTop 0x7558d30(svc, &用户名 std::string, bool)
+        #   SetTop 内部取联系人行(0x3e0 字节,+0x54 是 flag,bit11=0x800 置顶)、改 flag、调 ModContact 0x7543624。
+        "pin": {"svc": 0x5faa8b8, "setTop": 0x7558d30},
         "voice": True,       # 4.1.9+ 才有语音条
     },
 }

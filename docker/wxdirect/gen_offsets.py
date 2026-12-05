@@ -62,6 +62,11 @@ def main():
     d("ROW_LOCALID", r["localId"])
     d("ROW_SORTSEQ", r["sortSeq"])
     d("ROW_DISPNAME", r["displayName"])
+    # 置顶(没有该项的 profile 不生成,.so 里自动关掉置顶)
+    if p.get("pin"):
+        out.append("#define HAVE_PIN 1")
+        d("PIN_SVC", p["pin"]["svc"])
+        d("PIN_SETTOP", p["pin"]["setTop"])
     # 引用
     d("Q_ROWOFF", q["rowOff"])
     d("Q_ROWSET", q["rowSet"])

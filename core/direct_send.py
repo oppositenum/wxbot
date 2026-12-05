@@ -415,7 +415,8 @@ def _dispatch(row, call, wait=WAIT_SECONDS):
                        "revoke_unsupported": "当前微信版本还没适配底层撤回",
                        "voice_unsupported": "当前微信版本不能直发语音条",
                        "at_unsupported": "当前微信版本还没适配 @ 提醒",
-                       "quote_unsupported": "当前微信版本还没适配引用回复"}.get(code, code)
+                       "quote_unsupported": "当前微信版本还没适配引用回复",
+                       "pin_unsupported": "当前微信版本/通道还没适配底层置顶"}.get(code, code)
                 raise DirectSendError(code, msg)
             deadline = time.time() + wait
             step, p = 0, {}
@@ -698,6 +699,21 @@ def revoke(chat, local_id=None, name="", source="manual"):
            "content": msg["content"][:100] or f"[类型{msg['type']}]", "local_id": msg["localId"],
            "source": source}
     return _dispatch(row, lambda ex: ex.revoke(msg), wait=20.0)
+
+
+def set_top(chat, on=True, source="manual"):
+    """置顶 / 取消置顶一个会话(直接调微信内部的 SetTop,账号上同步)。失败抛 DirectSendError。"""
+    chat = _check_chat(chat)
+    if chat.startswith("__"):
+        raise DirectSendError("bad_chat", "不是真实会话")
+
+    def call(ex):
+        if not hasattr(ex, "set_top"):
+            return {"ok": False, "error": "pin_unsupported"}
+        return ex.set_top(chat, bool(on))
+    row = {"t": int(time.time()), "kind": "pin", "chat": chat, "name": "",
+           "content": "置顶" if on else "取消置顶", "source": source}
+    return _dispatch(row, call, wait=15.0)
 
 
 _FNAME_DROP = re.compile(r"[\s\\/:*?\"<>|，。！？、；：,.!?;~…—'“”‘’()（）\[\]【】]+")

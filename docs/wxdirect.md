@@ -38,7 +38,7 @@
 ## 协议(socket)
 
 长度前缀帧 `[u32 len][payload]`。请求 `payload[0]` 是 op:
-READY(1) / SEND(2) / IMAGE(3) / VIDEO(4) / FILE(5) / VOICE(6) / REVOKE(7) / POLL(8)。
+READY(1) / SEND(2) / IMAGE(3) / VIDEO(4) / FILE(5) / VOICE(6) / REVOKE(7) / POLL(8) / PIN(9,置顶:chat + u8)。
 字符串字段 `[u32 len][bytes]`。响应 `[u8 status]`,0=ok / 1=err(后跟错误码字符串)。
 细节见 `core/direct_send_native.py` 与 `wxdirect.c`,线路测试见 `tests/test_direct_native.py`。
 

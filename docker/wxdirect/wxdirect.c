@@ -84,6 +84,10 @@ static void *VT[9];
 /* 经跳板调用的目标(x8 返回) */
 static void *g_send, *g_ta, *g_tb, *g_tc, *g_launch, *g_tr, *g_mbl, *g_rv, *g_cv;
 /* 直接调用 / 当数据用 */
+#ifdef HAVE_PIN
+static void *g_tp, *g_settop;
+typedef void (*settop_fn)(void *, void *, uint64_t);
+#endif
 static void *g_rc, *g_sa, *g_svcvt, *g_rvvt, *g_new, *g_ti;
 
 typedef void (*x8_fn)(void *, void *, void *, void *, void *);
@@ -108,6 +112,13 @@ static void f_call(struct F *s) {
     uint64_t *a = &w[0], *b = &w[8], *c = &w[16];
     ((x8_fn)g_ta)(0, 0, 0, 0, a); if (!a[0]) { G[11] = 1; return; }
     ((x8_fn)g_tb)((void *)a[0], 0, 0, 0, b); if (!b[0]) { G[11] = 2; return; }
+#ifdef HAVE_PIN
+    if (G[16] == 4) {   /* 置顶:联系人服务 + SetTop(svc, &用户名, bool) */
+        ((x8_fn)g_tp)((void *)b[0], 0, 0, 0, c); if (!c[0]) { G[11] = 3; return; }
+        ((settop_fn)g_settop)((void *)c[0], (void *)G[30], G[31] & 1);
+        G[2]++; G[11] = 9; return;
+    }
+#endif
     if (G[16] == 2 || G[16] == 3) {
         unsigned char *m = (unsigned char *)G[33];
         unsigned char *row = (unsigned char *)G[34];
@@ -387,6 +398,24 @@ static const char *do_revoke(const char *chat, size_t chat_n, uint64_t localid,
     return NULL;
 }
 
+#ifdef HAVE_PIN
+static const char *do_pin(const char *chat, size_t chat_n, int on, uint64_t *calls_out) {
+    void *ex = executor();
+    if (!logged_in(ex)) return "not_logged_in";
+    struct bag fg = {0};
+    reset_slots();
+    G[16] = 4;
+    G[30] = (uint64_t)long_str(&fg, chat, chat_n);
+    G[31] = on ? 1 : 0;
+    struct bag g = {0};
+    uint64_t c0 = G[3];
+    launch(ex, NULL, &g);
+    keep_forever(&fg); ring_push(&g);
+    *calls_out = c0;
+    return NULL;
+}
+#endif
+
 /* ---------------- 初始化符号 ---------------- */
 static int init_syms(void) {
     char exe[512]; ssize_t en = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
@@ -406,6 +435,10 @@ static int init_syms(void) {
     g_mbl = make_tramp((uintptr_t)A(RV_MBL), 4);
     g_rv = make_tramp((uintptr_t)A(RV_BATCH), 4);
     g_cv = make_tramp((uintptr_t)A(RV_TOROW), 4);
+#ifdef HAVE_PIN
+    g_tp = make_tramp((uintptr_t)A(PIN_SVC), 4);
+    g_settop = A(PIN_SETTOP);
+#endif
     g_rc = A(Q_ROWCOPY);
     g_sa = A(OFF_STRASSIGN);
     g_svcvt = A(OFF_SVCVT);
@@ -481,6 +514,19 @@ static void handle(const uint8_t *req, size_t rn, struct wr *w) {
         struct poll_r pr; poll_now(&pr);
         w->n = 0; wr_u8(w, 0); wr_u32(w, pr.step); wr_u64(w, pr.calls);
         wr_u64(w, pr.result); wr_u64(w, pr.raw0); wr_u64(w, pr.raw1); wr_u64(w, pr.raw2);
+    } else if (op == 9) {   /* PIN: chat, on(u8) */
+        size_t cn; const char *ch = rd_str(&r, &cn);
+        uint8_t on = (r.p < r.end) ? *r.p++ : 0;
+        const char *err = "pin_unsupported"; uint64_t calls = 0;
+#ifdef HAVE_PIN
+        struct bag tmp = {0};
+        if (r.bad || !cn) err = "bad_param";
+        else { char *ch0 = dup0(&tmp, ch, cn); err = do_pin(ch0, cn, on, &calls); }
+        for (int i = 0; i < tmp.n; i++) free(tmp.p[i]);
+        free(tmp.p);
+#endif
+        if (err) reply_err(w, err);
+        else { w->n = 0; wr_u8(w, 0); wr_u64(w, calls); }
     } else if (op >= 2 && op <= 7) {
         struct bag tmp = {0};
         const char *err = NULL; uint64_t calls = 0;

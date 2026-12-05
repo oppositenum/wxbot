@@ -293,6 +293,17 @@ Ghidra 全量分析 130MB 约 45 分钟（8 核，10G 内存），`PreFast.java`
 
 **接口**：`direct_send.send(chat, text, at=[wxid] | "auto", quote=local_id)`；`at="auto"` 把正文里写的「@成员名」变成真 @(机器人直发时默认这样)。`sender.send_quote()`、`sender.send_at()` 在直发 + 4.1.13 下走底层，做不到时明确返回不支持(不悄悄降级成普通文字)。`/api/direct/send`、`/api/send` 都收 `at`/`quote`；直发页能选 @ 谁、引用哪条。机器人有三个开关(`send_mode.json`，默认全关，直发页可勾选)：`group_quote` 群里回复第一条引用对方那句；`group_at` 群里最近 10 分钟有两人以上在说话时，回复第一条 @ 要回答的人(和 group_quote 同时开就是引用+@)；`draw_quote` 画图发图前那句「在画了」引用对方要图的消息(引用回复只能是文字，图片本身带不了引用)。
 
+### 3.17 会话置顶 / 取消置顶（4.1.13，2026-12-05）
+
+后台会话列表的置顶要同步到微信账号，直发调的是界面右键「置顶」同一条内部路径：
+
+- **怎么找的**：普通会话置顶不走 `SetTopOplog`（对 `message_settop.pb.cc` 的函数下断点没命中）。改成 gdb 附加微信，`catch syscall pwrite64` 抓界面点「置顶」时写库的调用栈，沿栈往上读 Ghidra 反编译，找到联系人修改函数 `0x7543624(svc, const Contact&, persist=1, 0)`；再看谁调它，找到 `SetTop`。
+- **SetTop** `0x7558d30(svc, const std::string& 用户名, bool 置顶)`（无返回）：取联系人行（0x3e0 字节，用户名在 `+0x8`，**flag 在 `+0x54`，bit11=0x800 为置顶**），改 flag 后调 `0x7543624`，再通知会话服务。界面任务 `0x6e5abd4` 取 svc 的链：`svcA(0x5eee3dc)` → `svcB(0x602d068)` → `0x5faa8b8`（x8=联系人服务，`c[0]` 即 svc）。
+- **直发实现**：`wxdirect.c` 的 `f_call` 加 mode 4（`G[16]==4`）：同发送一样 co_launch 进业务协程，取到 svc 后直接调 SetTop；socket op=9（`[chat][u8 on]`）。`core/direct_send.set_top(chat, on)` → `/api/session/pin`。
+- **验证（夏以昼 w2）**：`filehelper`、老婆 置顶后 `contact.flag` 0x3→0x803，取消后回 0x3，微信不崩。
+- **坑**：原生 .so 的 socket 服务是单连接串行，**后台进程常驻一条连接时，另开进程测会一直卡住**（超时 BlockingIOError）；测试时先停后台（`pkill -f "[p]ython3 /app/server.py"`，方括号避免杀到自己），在同一条命令里跑测试脚本。
+- **范围**：只有装了 `libwxdirect.so` 的号（目前 w2）能同步；其他号退回本地置顶（`work/pin_overrides.json`），接口返回 `synced:false`。
+
 ### 3.15 数据库密钥（4.1.13，2026-11-28）
 
 4.1.13 起派生后的库密钥不常驻内存（WCDB 闲置会关连接并清零），`docker/linux_keys.py` 的内存扫描一个都抓不到。

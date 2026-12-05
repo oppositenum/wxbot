@@ -595,6 +595,7 @@ def list_sessions(limit=200):
     finally:
         con.close()
 
+    pinned = _pinned_set()
     out = []
     for r in rows:
         u = r.get("username") or ""
@@ -606,8 +607,74 @@ def list_sessions(limit=200):
             "summary": r.get("summary"),
             "last_timestamp": r.get("last_timestamp") or r.get("sort_timestamp"),
             "unread": r.get("unread_count") or 0,
+            "pinned": u in pinned,
         })
     return out
+
+
+PIN_FLAG = 1 << 11      # contact.flag 的第 11 位:置顶聊天(个人/群);公众号/服务号还要看下面的订阅/服务区分
+
+
+def _pb_varint_fields(buf):
+    """极简 protobuf 解析:只取顶层 varint 字段 {字段号: 值}(其余类型跳过)。"""
+    out, i, n = {}, 0, len(buf or b"")
+    try:
+        while i < n:
+            key = shift = 0
+            while True:
+                x = buf[i]; i += 1
+                key |= (x & 0x7F) << shift; shift += 7
+                if not x & 0x80:
+                    break
+            field, wt = key >> 3, key & 7
+            if wt == 0:
+                val = shift = 0
+                while True:
+                    x = buf[i]; i += 1
+                    val |= (x & 0x7F) << shift; shift += 7
+                    if not x & 0x80:
+                        break
+                out[field] = val
+            elif wt == 2:
+                ln = shift = 0
+                while True:
+                    x = buf[i]; i += 1
+                    ln |= (x & 0x7F) << shift; shift += 7
+                    if not x & 0x80:
+                        break
+                i += ln
+            elif wt == 5:
+                i += 4
+            elif wt == 1:
+                i += 8
+            else:
+                break
+    except IndexError:
+        pass
+    return out
+
+
+def _pinned_set():
+    """微信里被置顶的会话 username 集合。置顶不在 session.db:个人/群看 contact.flag 第 11 位;
+    公众号/服务号同样有这一位,但订阅号(extra_buffer 字段 13 != 1)带这一位并不是置顶,只有服务号才是。
+    用 辛巴 对照微信界面核过:置顶共 17 个(界面上 5 个有未读 + 折叠的「12 个置顶聊天」),
+    按这条规则正好 17 个,夏以昼、老婆、欢乐分享一家亲、吴子阳 … 一一对上;Amoy大号等 3 个订阅号被正确排除。"""
+    try:
+        con = db.connect("contact")
+    except Exception:       # noqa: BLE001
+        return set()
+    try:
+        out = set()
+        for u, eb in con.execute(
+                "SELECT username, extra_buffer FROM contact WHERE (flag & ?) != 0", (PIN_FLAG,)):
+            if u.startswith("gh_") and _pb_varint_fields(eb).get(13) != 1:
+                continue
+            out.add(u)
+        return out
+    except Exception:       # noqa: BLE001
+        return set()
+    finally:
+        con.close()
 
 
 if __name__ == "__main__":

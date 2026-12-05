@@ -5,6 +5,7 @@
 """
 import json
 import os
+import re
 import threading
 import time
 
@@ -1908,21 +1909,25 @@ def _is_holder(u):
 @app.get("/api/sessions")
 def api_sessions():
     try:
-        decrypt.run(force=False, only=["session"])   # 保证未读数等是最新(变了才重解密)
+        decrypt.run(force=False, only=["session", "contact"])   # 保证未读数、置顶(contact.flag)等是最新(变了才重解密)
     except Exception:  # noqa: BLE001
         pass
     try:
-        ss = messages.list_sessions()
+        ss = messages.list_sessions(limit=1000)   # 置顶的会话可能很久没消息,不能被 200 条的截断挡在外面
     except FileNotFoundError as e:
         return jsonify({"error": str(e)}), 409
     ss = [s for s in ss if not _is_holder(s["username"])]   # 去掉折叠占位重复项
+    ov = _pin_overrides()
+    for s in ss:   # 后台手动置顶/取消优先于微信里的置顶状态
+        if s["username"] in ov:
+            s["pinned"] = bool(ov[s["username"]].get("v"))
     nm = _name_map()
     chats, others = [], []
     for s in ss:
         info = nm.get(s["username"], {})
         s["name"] = info.get("name") or s["username"]
         s["head_url"] = info.get("head")
-        if _is_other(s["username"], s["name"]):
+        if _is_other(s["username"], s["name"]) and not s.get("pinned"):   # 置顶的公众号在微信里单独显示,不收进订阅号
             s["category"] = "other"
             others.append(s)
         else:
@@ -1932,13 +1937,122 @@ def api_sessions():
     # 用其中最新一条的时间插入主列表,不再和私聊按时间混在一起。
     if others:
         latest = max(others, key=lambda s: s.get("last_timestamp") or 0)
-        chats.append({"username": "__subscriptions__", "name": "订阅号",
+        chats.append({"username": "__subscriptions__", "name": "公众号",
                       "summary": f"{latest['name']}：{latest.get('summary') or ''}",
                       "last_timestamp": latest.get("last_timestamp") or 0,
                       "unread": sum(s.get("unread") or 0 for s in others),
                       "is_group": False, "category": "folder", "children": others})
-        chats.sort(key=lambda s: s.get("last_timestamp") or 0, reverse=True)
+    # 和微信一样:置顶的排最前(置顶内部、非置顶内部各自按最近消息时间倒序)
+    chats.sort(key=lambda s: (bool(s.get("pinned")), s.get("last_timestamp") or 0), reverse=True)
     return jsonify(chats)
+
+
+def _pin_path():
+    return os.path.join(config.WORK_DIR, "pin_overrides.json")
+
+
+_PIN_DIRECT_TTL = 180   # 直发置顶成功后,界面先按这个值显示几分钟,等微信联系人库同步
+
+
+def _pin_overrides():
+    """{username: {"v": bool, "t": 时间戳, "direct": 是否已同步到微信}}。
+    直发成功的条目只做短期过渡(过期后以微信为准);直发失败/不可用的条目是后台本地置顶,一直有效。"""
+    try:
+        with open(_pin_path(), encoding="utf-8") as f:
+            d = json.load(f)
+    except Exception:  # noqa: BLE001
+        return {}
+    out, now = {}, time.time()
+    for u, e in (d if isinstance(d, dict) else {}).items():
+        if isinstance(e, bool):                      # 兼容旧格式
+            e = {"v": e, "t": 0, "direct": False}
+        if not isinstance(e, dict):
+            continue
+        if e.get("direct") and now - float(e.get("t") or 0) > _PIN_DIRECT_TTL:
+            continue
+        out[u] = e
+    return out
+
+
+def _save_pin_overrides(ov):
+    os.makedirs(config.WORK_DIR, exist_ok=True)
+    tmp = _pin_path() + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(ov, f, ensure_ascii=False)
+    os.replace(tmp, _pin_path())
+
+
+@app.post("/api/session/pin")
+def api_session_pin():
+    """会话置顶/取消置顶。优先直发(调微信内部 SetTop,和界面右键同路径,账号上同步);
+    直发不可用时退回只改后台本地排序。"""
+    d = request.get_json(silent=True) or {}
+    u = str(d.get("username") or "").strip()
+    pinned = bool(d.get("pinned"))
+    if not u or u.startswith("__"):
+        return jsonify({"ok": False, "error": "bad username"}), 400
+    synced, err = False, ""
+    try:
+        from core import direct_send
+        direct_send.set_top(u, pinned, source="console")
+        synced = True
+    except Exception as e:  # noqa: BLE001
+        err = str(getattr(e, "message", "") or e)
+    ov = _pin_overrides()
+    ov[u] = {"v": pinned, "t": time.time(), "direct": synced}
+    _save_pin_overrides(ov)
+    return jsonify({"ok": True, "username": u, "pinned": pinned, "synced": synced, "error": err})
+
+
+_EMOJI_HOST = re.compile(r"(?:^|\.)(?:tc\.qq\.com|qpic\.cn|qlogo\.cn|weixin\.qq\.com|wechat\.com)$", re.I)
+_emoji_cache = {}
+
+
+@app.get("/api/emoji")
+def api_emoji():
+    """代取表情图。聊天里的表情 cdnurl 有的只有 http(vweixinf.tc.qq.com 的 https 证书不对),
+    控制台是 https 页面,浏览器直接加载 http 图会被当作混合内容拦掉,所以由后端取了再给页面。
+    只允许腾讯图床域名,不接受 IP,不跟随到别的域名(防 SSRF)。"""
+    import ipaddress
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+    url = (request.args.get("u") or "").strip()
+    parts = urllib.parse.urlsplit(url)
+    host = parts.hostname or ""
+    try:
+        ipaddress.ip_address(host)
+        return "", 400
+    except ValueError:
+        pass
+    if parts.scheme not in ("http", "https") or not _EMOJI_HOST.search(host):
+        return "", 400
+    hit = _emoji_cache.get(url)
+    if hit is None:
+        class _Guard(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, req, fp, code, msg, headers, newurl):
+                h = urllib.parse.urlsplit(newurl).hostname or ""
+                if not _EMOJI_HOST.search(h):
+                    raise urllib.error.HTTPError(newurl, code, "blocked redirect", headers, fp)
+                return super().redirect_request(req, fp, code, msg, headers, newurl)
+        op = urllib.request.build_opener(urllib.request.ProxyHandler({}), _Guard())
+        try:
+            with op.open(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=15) as r:
+                data = r.read(8 * 1024 * 1024 + 1)
+        except Exception:  # noqa: BLE001
+            return "", 404
+        if not data or len(data) > 8 * 1024 * 1024:
+            return "", 404
+        mime = ("image/gif" if data[:4] == b"GIF8" else "image/png" if data[:4] == b"\x89PNG"
+                else "image/jpeg" if data[:3] == b"\xff\xd8\xff" else "image/webp" if data[8:12] == b"WEBP" else "")
+        if not mime:
+            return "", 404
+        if len(_emoji_cache) >= 80:
+            _emoji_cache.pop(next(iter(_emoji_cache)))
+        hit = _emoji_cache[url] = (data, mime)
+    resp = Response(hit[0], mimetype=hit[1])
+    resp.headers["Cache-Control"] = "private, max-age=86400"
+    return resp
 
 
 @app.get("/send-curl")

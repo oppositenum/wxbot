@@ -549,7 +549,7 @@ async function pageChats(view, id) {
     try {
       const next = await A(id, '/api/sessions');
       // 列表没变就别重画:重画会让每一行的头像重新请求。
-      const sig = next.map((x) => [x.username, x.summary, x.last_timestamp, x.unread].join('\t')).join('\n');
+      const sig = next.map((x) => [x.username, x.summary, x.last_timestamp, x.unread, x.pinned ? 1 : 0].join('\t')).join('\n');
       if (sig === listSig) return;
       listSig = sig; sessions = next; drawList();
     } catch (e) { $('#items').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
@@ -559,10 +559,11 @@ async function pageChats(view, id) {
       <div class="avatar" style="display:grid;place-items:center;background:var(--gray-100);font-size:18px">订</div>
       <div class="grow"><div class="row"><span class="n grow ellipsis">${esc(x.name)}</span><span class="t">${fmtTime(x.last_timestamp)}</span></div>
       <div class="row"><span class="s grow ellipsis">${esc(x.summary || '')}</span>${x.unread ? `<span class="unread">${x.unread > 99 ? '99+' : x.unread}</span>` : ''}</div></div></div>`;
-    return `<div class="chat-item ${cur && cur.username === x.username ? 'active' : ''}" data-u="${esc(x.username)}">
+    return `<div class="chat-item ${x.pinned ? 'pinned' : ''} ${cur && cur.username === x.username ? 'active' : ''}" data-u="${esc(x.username)}">
       <img class="avatar" src="${P('/api/avatar?username=' + encodeURIComponent(x.username))}" onerror="this.style.visibility='hidden'">
-      <div class="grow"><div class="row"><span class="n grow ellipsis">${esc(x.name || x.username)}</span><span class="t">${fmtTime(x.last_timestamp)}</span></div>
+      <div class="grow"><div class="row"><span class="n grow ellipsis">${x.pinned ? '<span class="pin" title="置顶">📌</span>' : ''}${esc(x.name || x.username)}</span><span class="t">${fmtTime(x.last_timestamp)}</span></div>
       <div class="row"><span class="s grow ellipsis">${esc(x.summary || '')}</span>${x.unread ? `<span class="unread">${x.unread > 99 ? '99+' : x.unread}</span>` : ''}</div></div>
+      <button class="greet-btn pin-btn" data-p="${esc(x.username)}" title="${x.pinned ? '取消置顶' : '置顶'}">${x.pinned ? '📍' : '📌'}</button>
       <button class="greet-btn" data-g="${esc(x.username)}" title="打招呼：可空直接发，或先写想说的内容再生成">👋</button></div>`;
   }
   function drawList() {
@@ -574,7 +575,17 @@ async function pageChats(view, id) {
       if (el.dataset.folder) { const f = sessions.find((x) => x.category === 'folder'); if (f) openFolder(f); return; }
       open(sessions.find((x) => x.username === el.dataset.u));
     });
-    $$('.greet-btn').forEach((el) => el.onclick = (e) => { e.stopPropagation(); greet(sessions.find((x) => x.username === el.dataset.g)); });
+    $$('.greet-btn[data-g]').forEach((el) => el.onclick = (e) => { e.stopPropagation(); greet(sessions.find((x) => x.username === el.dataset.g)); });
+    $$('.pin-btn').forEach((el) => el.onclick = (e) => { e.stopPropagation(); togglePin(el.dataset.p); });
+  }
+  async function togglePin(u) {
+    const x = sessions.find((y) => y.username === u) || sessions.flatMap((y) => y.children || []).find((y) => y.username === u);
+    if (!x) return;
+    try {
+      const r = await A(id, '/api/session/pin', {method: 'POST', json: {username: u, pinned: !x.pinned}});
+      toast((x.pinned ? '已取消置顶' : '已置顶') + (r.synced ? '（已同步微信）' : '（仅后台，微信里未改：' + (r.error || '直发不可用') + '）'), r.synced ? 'ok' : 'err');
+      listSig = ''; loadSessions();
+    } catch (e) { toast('置顶失败：' + e.message, 'err'); }
   }
   function openFolder(f) {
     cur = null;
@@ -583,7 +594,8 @@ async function pageChats(view, id) {
     const box = $('#folderItems');
     box.innerHTML = (f.children || []).map(sessionRow).join('') || '<div class="empty">没有</div>';
     $$('.chat-item', box).forEach((el) => el.onclick = () => open(f.children.find((x) => x.username === el.dataset.u)));
-    $$('.greet-btn', box).forEach((el) => el.onclick = (e) => { e.stopPropagation(); greet((f.children || []).find((x) => x.username === el.dataset.g)); });
+    $$('.pin-btn', box).forEach((el) => el.onclick = (e) => { e.stopPropagation(); togglePin(el.dataset.p); });
+    $$('.greet-btn[data-g]', box).forEach((el) => el.onclick = (e) => { e.stopPropagation(); greet((f.children || []).find((x) => x.username === el.dataset.g)); });
   }
   async function greet(x) {
     if (!x) return;
@@ -725,12 +737,14 @@ async function pageChats(view, id) {
       ${a.des ? `<div class="mc-des">${esc(a.des)}</div>` : ''}
       ${u ? `<a class="mc-link" href="${u}" target="_blank" rel="noopener noreferrer">详情 ↗</a>` : ''}</div>`;
   }
+  // 表情图床地址有的只有 http(vweixinf.tc.qq.com 的 https 证书对不上),控制台是 https,浏览器直接加载会被拦;统一走后端代取。
+  const emojiSrc = (u) => /^https?:\/\//i.test(u || '') ? esc(P('/api/emoji?u=' + encodeURIComponent(u))) : '';
   // 撤回的消息:灰字说明 + 把被撤回的内容(图片/视频封面/表情)还原显示出来(文字已拼在说明里)
   function revokedMedia(m) {
     const q = `chat=${encodeURIComponent(cur.username)}&id=${m.revoke_local_id || m.local_id}`;
     if (m.revoke_image) return `<img class="revoked" src="${P('/api/msgimage?' + q)}" onclick="lightbox(this.src)" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'faint small',textContent:'[撤回的图片已不在本地]'}))">`;
     if (m.revoke_video) return `<img class="revoked" src="${P('/api/msgvideothumb?' + q)}" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'faint small',textContent:'[撤回的视频已不在本地]'}))">`;
-    const u = m.revoke_emoji_url ? safeUrl(m.revoke_emoji_url) : '';
+    const u = m.revoke_emoji_url ? emojiSrc(m.revoke_emoji_url) : '';
     if (u) return `<img class="revoked emoji" src="${u}" alt="表情" onclick="lightbox(this.src)" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'faint small',textContent:'[撤回的表情已失效]'}))">`;
     return '';
   }
@@ -741,7 +755,7 @@ async function pageChats(view, id) {
       return `<div class="sys">${esc(m.content)}</div>`;
     }
     if (m.type === 47 && m.emoji_url) {
-      const u = safeUrl(m.emoji_url);
+      const u = emojiSrc(m.emoji_url);
       if (u) return `<div class="msg ${m.is_self ? 'self' : ''}">${m.is_self ? '' : `<img class="avatar sm" src="${P('/api/avatar?username=' + encodeURIComponent(m.sender || cur.username))}" onerror="this.style.visibility='hidden'">`}
         <img class="emoji" src="${u}" alt="表情" onclick="lightbox(this.src)" onerror="this.replaceWith('[表情]')"></div>`;
     }

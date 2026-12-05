@@ -13,11 +13,13 @@
   const DEFAULTS = {length: '适中', tone: '温和', emoji: '少量', jokes: '接受', advice: '视情况', followup: '少追问', address: '朋友', language: '中文', dislikes: '无'};
   const CAT = {expression: '观察到的表达习惯（不控制回复）', reception: '有依据的接收偏好', strategy: '可尝试回复策略（弱参考）'};
   const PROV_L = {claude: 'Claude', gpt: 'GPT', grok: 'Grok'};
+  const DEFAULT_ON = ['agent_enabled', 'draw_enabled', 'skip_closing_replies'];   // 没存过 = 开
   const SW = [
     ['personalization_enabled', '启用表达风格适配', '按下面的交流偏好调整回复长度、语气、表情等', true],
     ['auto_update', '允许自动更新交流偏好', '对方明确说出长期偏好时自动记下（本地规则，不调用模型）；锁定项不会被覆盖', true],
     ['conversation_control_enabled', '会话结束与不主动联系控制', '识别到聊完了或对方说别主动找时，暂停主动跟进', true],
     ['agent_enabled', '工具 Agent', '可以查资料、画图；关掉后直接用聊天模型回复，不经工具链', false],
+    ['draw_enabled', '允许画图', '对方说「画一个…」「发张图」时会真的生图并发出；关掉后不画，按人设正常回复（和上面的工具 Agent 无关）', false],
     ['skip_closing_replies', '结束语不回复', '「好的 / 嗯 / 收到」这类单条确认不回；关掉后每句都按人设回', false],
     ['shared_sessions', '会话共享', '多个私聊好友都打开、且生效人设相同时，互通记忆与近况；不同人设保持隔离', true],
   ];
@@ -256,7 +258,7 @@
             </select><input class="input grow" id="cLlmModel" value="${esc((c.llm && c.llm.model) || '')}" placeholder="具体模型 id（留空=用该渠道默认）"></div>
             <div class="faint small">只改这个会话回复用的大模型；渠道和模型都留空=跟随全局。视觉/语音不受影响。</div></div>
           ${SW.map(([k, t, d, noGroup]) => {
-            const on = k === 'agent_enabled' || k === 'skip_closing_replies' ? c[k] !== false : c[k] === true;
+            const on = DEFAULT_ON.includes(k) ? c[k] !== false : c[k] === true;
             const dis = grp && noGroup;
             return `<div class="setting ${dis ? 'ps-dis' : ''}"><div class="grow"><div class="t">${t}</div><div class="d">${dis ? '群聊不可用' : d}</div></div><label class="switch"><input type="checkbox" data-sw="${k}" ${on ? 'checked' : ''} ${dis ? 'disabled' : ''}><span></span></label></div>`;
           }).join('')}
@@ -414,7 +416,7 @@
             <div class="setting" style="border:0;align-self:end;padding:0 0 6px"><div class="grow"><div class="t">未配置的好友自动继承</div></div><label class="switch"><input type="checkbox" id="tOn" ${t.template_enabled === true ? 'checked' : ''}><span></span></label></div></div>
           <div class="row"><button class="btn primary" id="tSave">保存为默认模板</button></div>
           ${t.revision ? `<dl class="kv ps-tpl"><dt>人设</dt><dd>${esc(t.persona_id ? pName(t.persona_id) : '全局人设')}</dd><dt>来源好友</dt><dd>${esc(cName(t.template_source))}</dd><dt>保存于</dt><dd>${dt(t.template_updated)}</dd>
-            <dt>开关</dt><dd class="chips">${SW.map(([k, l]) => `<span class="badge ${(k === 'agent_enabled' || k === 'skip_closing_replies' ? t[k] !== false : t[k] === true) ? 'green' : ''}">${l}</span>`).join('')}</dd>
+            <dt>开关</dt><dd class="chips">${SW.map(([k, l]) => `<span class="badge ${(DEFAULT_ON.includes(k) ? t[k] !== false : t[k] === true) ? 'green' : ''}">${l}</span>`).join('')}</dd>
             <dt>偏好</dt><dd class="chips">${Object.entries(t.preferences || {}).map(([k, v]) => `<span class="badge">${esc(cat.labels[k] || k)}：${esc(v.value)}</span>`).join('') || '<span class="faint">无</span>'}</dd></dl>` : ''}
         </div></div>` : ''}
         <div class="card"><div class="card-head"><h2>限量构建 / 增量更新</h2><span class="faint small">本地规则提取明确反馈，模型调用 0 次</span></div><div class="card-body stack">

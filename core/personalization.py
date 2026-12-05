@@ -91,7 +91,7 @@ def _db(write=False):
 
 def _default():
     return dict(persona_id=None, personalization_enabled=False, auto_update=False,
-                conversation_control_enabled=False, agent_enabled=True,
+                conversation_control_enabled=False, agent_enabled=True, draw_enabled=True,
                 skip_closing_replies=True, shared_sessions=False,
                 llm=None, preferences={}, revision=0)
 
@@ -114,6 +114,8 @@ def _get(con, contact):
         if 'agent_enabled' in data and not isinstance(data.get('agent_enabled'), bool):
             raise ValueError()
         if 'skip_closing_replies' in data and not isinstance(data.get('skip_closing_replies'), bool):
+            raise ValueError()
+        if 'draw_enabled' in data and not isinstance(data.get('draw_enabled'), bool):
             raise ValueError()
         if 'shared_sessions' in data and not isinstance(data.get('shared_sessions'), bool):
             raise ValueError()
@@ -160,7 +162,7 @@ def _template_target(contact):
 def _template_values(template, contact):
     data = _default()
     for key in ('persona_id', 'personalization_enabled', 'auto_update',
-                'conversation_control_enabled', 'agent_enabled', 'skip_closing_replies',
+                'conversation_control_enabled', 'agent_enabled', 'draw_enabled', 'skip_closing_replies',
                 'shared_sessions'):
         data[key] = template.get(key, data[key])
     data['configured_features'] = ['personalization_enabled', 'auto_update', 'conversation_control_enabled']
@@ -226,7 +228,7 @@ def _slug(slug):
 def update(contact, patch, revision):
     _id(contact)
     if set(patch) - {'persona_id', 'personalization_enabled', 'auto_update',
-                     'conversation_control_enabled', 'agent_enabled',
+                     'conversation_control_enabled', 'agent_enabled', 'draw_enabled',
                      'skip_closing_replies', 'shared_sessions', 'llm', 'preferences',
                      '_persona_ready'}:
         raise ValueError('未知设置字段')
@@ -236,7 +238,7 @@ def update(contact, patch, revision):
             raise Conflict('配置已被修改，请刷新后重试')
         data.pop('config_error', None)
         for key in ('persona_id', 'personalization_enabled', 'auto_update',
-                    'conversation_control_enabled', 'agent_enabled', 'skip_closing_replies',
+                    'conversation_control_enabled', 'agent_enabled', 'draw_enabled', 'skip_closing_replies',
                     'shared_sessions'):
             if key in patch:
                 v = patch[key]

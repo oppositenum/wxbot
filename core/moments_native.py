@@ -277,8 +277,8 @@ class Native:
             self.opened=True
             main=mains[0]['id'];self.run('xdotool','windowactivate','--sync',main)
             x,y,w,h=self.geom(main)
-            # Supported Linux WeChat 4.1 sidebar: fourth icon. This only opens UI.
-            self.click(x+32,y+250)
+            # 4.1.13 侧栏第四个图标(朋友圈)在窗口左上角偏移 (32,269);旧版是 250,点在两个图标之间的空隙里。只打开界面。
+            self.click(x+32,y+269)
             matches=[w for w in self.windows() if w['pid']==self.proof['pid'] and w['title']=='朋友圈']
         if len(matches)!=1:
             raise NativeError('朋友圈窗口未打开')
@@ -291,7 +291,7 @@ class Native:
                 raise NativeError('微信朋友圈有待处理对话框，请先在微信中完成或取消')
         self.run('xdotool','windowactivate','--sync',self.window)
         x,y,w,h=self.geom(self.window)
-        if w<500 or h<450:
+        if w<400 or h<450:       # 4.1.13 的朋友圈窗口默认只有约 458x583
             raise NativeError('朋友圈窗口尺寸不受支持')
         rows=self.ocr((x,y,x+w,y+h))
         if any(norm(r['text'])=='取消' for r in rows) and any('提醒谁看' in norm(r['text']) or '这一刻的想法' in norm(r['text']) for r in rows):
@@ -299,10 +299,23 @@ class Native:
             raise NativeError('微信中已有朋友圈编辑草稿，请先完成或取消，系统不会覆盖')
         return x,y,w,h
 
-    def refresh(self):
+    def refresh(self, warm=70):
         x,y,w,h=self.open()
-        self.click(x+126,y+22)  # refresh icon in this supported client
+        self.click(x+105,y+26)  # 4.1.13 顶栏:铃铛 +34 / 相机 +68 / 刷新 +105
         time.sleep(.8)
+        self.check(True)
+        if warm:
+            self.warm(x,y,w,h,warm)
+
+    def warm(self,x,y,w,h,notches=70):
+        """往下滚一遍:微信只给滚到眼前的动态下图(并存进磁盘缓存),不滚就是占位。
+        控制台读的就是这份缓存(core.moments_media.from_wechat_cache)。滚完回到顶部。"""
+        self.run('xdotool','mousemove',str(x+w//2),str(y+h//2+60))
+        for _ in range(notches):
+            self.run('xdotool','click','5');time.sleep(.3)
+        time.sleep(2.5)
+        for _ in range(notches+6):
+            self.run('xdotool','click','4')
         self.check(True)
 
     def _avatars(self):

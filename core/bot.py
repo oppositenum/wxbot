@@ -482,7 +482,7 @@ def _ai_reply_impl(persona, chat_username, msg, context_msgs, rules=None, batch_
     inbound_raw = "\n".join((cm.get("content") or "") for cm in batch)
     if niu_msgs and not battle_mode.is_on(chat_username):
         q = (batch[-1].get("content") or "").strip()
-        if _wants_image(q):
+        if _draw_allowed(chat_username) and _wants_image(q):
             return _niu_draw(q, chat_username,
                              _recent_inbound_image(chat_username, context_msgs, batch), msg=batch[-1])
         role = (persona.get("persona") or "")[:400]
@@ -619,7 +619,7 @@ def _ai_reply_impl(persona, chat_username, msg, context_msgs, rules=None, batch_
     acfg = agent.agent_config(rules)
     agent_allowed = acfg["enabled"] and personalization.get(chat_username).get("agent_enabled", True)
     hist = "\n".join(lines[-8:] + said)
-    wants_image = _wants_image(ask, hist)
+    wants_image = _draw_allowed(chat_username) and _wants_image(ask, hist)
     inbound = "\n".join((cm.get("content") or "") for cm in batch)
     burst, _ = burst_count(inbound or direct, default=1)
     if burst > 1:
@@ -737,6 +737,15 @@ def _search_then_chat(system, ask, turns, query_src):
     return llm.chat(system + extra, turns + [{"role": "user", "content": ask}])
 
 
+def _draw_allowed(chat):
+    """会话级「允许画图」开关(默认开)。关掉后即使对方说「画一个…」也不生图,按人设正常回复。
+    和「工具 Agent」开关无关:Agent 关了照样能画,要禁画就关这个。"""
+    try:
+        return personalization.get(chat).get("draw_enabled", True) is not False
+    except Exception:       # noqa: BLE001  读不到配置按默认(允许)
+        return True
+
+
 def _wants_image(text, history=""):
     t = text or ""
     blob = t + "\n" + (history or "")
@@ -747,7 +756,7 @@ def _wants_image(text, history=""):
             "什么图都发不出", "发不出成品图", "图呢")
     if any(k in t for k in keys):
         return True
-    if re.search(r"(生成|画|出|发).{0,12}(图|照片|图片)", t):
+    if re.search(r"(生成|画|出|发)(一?[张个幅副]|点|些)?(图|照片|图片)", t):
         return True
     if re.search(r"画(一)?(只|条|头|匹|朵|辆|座|位|名|个)", t):
         return True

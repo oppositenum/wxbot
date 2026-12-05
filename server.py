@@ -1070,6 +1070,26 @@ def api_recall_guard_set():
     return jsonify({"ok": True, "open_chat": bool(rg.get("open_chat"))})
 
 
+@app.get("/api/bot/recall_notify")
+def api_recall_notify_get():
+    from core import recall_notify
+    return jsonify({"ok": True, "enabled": recall_notify.enabled(botmod.load_rules()), "stats": recall_notify.stats()})
+
+
+@app.post("/api/bot/recall_notify")
+@_rules_locked
+def api_recall_notify_set():
+    """{enabled: bool}:别人撤回消息时,自动把「谁在哪撤回了什么」发到自己的文件传输助手。默认关。"""
+    body = request.get_json(force=True, silent=True) or {}
+    rules = botmod.load_rules()
+    rn = dict(rules.get("recall_notify") or {})
+    if "enabled" in body:
+        rn["enabled"] = bool(body["enabled"])
+    rules["recall_notify"] = rn
+    botmod.save_rules(rules)
+    return jsonify({"ok": True, "enabled": bool(rn.get("enabled"))})
+
+
 def _default_push():
     return {"enabled": False, "sources": [], "include_self": False, "targets": []}
 

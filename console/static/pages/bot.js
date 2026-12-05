@@ -67,14 +67,15 @@
       `<button class="btn" id="greetNow">👋 打招呼</button><button class="btn" id="resetTop">清理上下文</button>`);
     view.innerHTML = '<div class="page"><div class="empty"><span class="spinner" style="margin:auto"></span></div></div>';
 
-    let bot, contacts, groups, sessions, follow, push, greet, access, hz, rg;
+    let bot, contacts, groups, sessions, follow, push, greet, access, hz, rg, rn;
     try {
-      [bot, contacts, groups, sessions, follow, push, greet, access, hz, rg] = await Promise.all([
+      [bot, contacts, groups, sessions, follow, push, greet, access, hz, rg, rn] = await Promise.all([
         A(id, '/api/bot'), A(id, '/api/contacts').catch(() => []), A(id, '/api/groups').catch(() => []),
         A(id, '/api/sessions').catch(() => []), A(id, '/api/bot/follow'), A(id, '/api/bot/push'),
         A(id, '/api/greeting').catch(() => ({tasks: []})), A(id, '/api/admin/access').catch(() => ({})),
         A(id, '/api/bot/humanize').catch(() => ({enabled: false, values: {}})),
-        A(id, '/api/bot/recall_guard').catch(() => ({open_chat: false, stats: {}}))]);
+        A(id, '/api/bot/recall_guard').catch(() => ({open_chat: false, stats: {}})),
+        A(id, '/api/bot/recall_notify').catch(() => ({enabled: false, stats: {}}))]);
     } catch (e) { view.innerHTML = `<div class="page"><div class="callout red">读不到机器人状态：${esc(e.message)}</div></div>`; return; }
     if (!Array.isArray(contacts)) contacts = [];
     if (!Array.isArray(groups)) groups = [];
@@ -126,6 +127,12 @@
           ${sw('rgOpen', '收到新图时自动打开会话取原图', '会动微信窗口：正在发消息、通话时会让位；同一会话 60 秒内只开一次。默认关。', rg.open_chat === true)}
           <div class="faint small" id="rgStat" style="margin-top:6px">${rg.stats && rg.stats.snap != null ? `已拍快照 ${rg.stats.snap} 条 · 已为取图打开会话 ${rg.stats.opened || 0} 次` : ''}</div>
           ${saveBar('guard', '保存撤回防护')}
+          <div class="bot-divider"></div>
+          <div class="bot-sub" style="margin:0">撤回转发</div>
+          <div class="muted small" style="margin:2px 0 8px">任何会话（私聊和群，不限监听列表）里别人撤回消息时，自动往<b>文件传输助手</b>发一条提醒：哪个会话（群会写群名）、谁撤回的、撤回的内容；撤回的是图片还会把图一起发过去。自己撤回的不发。</div>
+          ${sw('rnOn', '撤回后转发到文件传输助手', '范围是最近活跃的 60 个会话（含群），每条撤回只发一次。默认关。', rn.enabled === true)}
+          <div class="faint small" style="margin-top:6px">${rn.stats && rn.stats.sent != null ? `已转发 ${rn.stats.sent} 条` : ''}</div>
+          ${saveBar('notify', '保存撤回转发')}
         </section>
 
         <section data-pane="proactive" hidden>
@@ -383,6 +390,13 @@
       const r = await A(id, '/api/bot/recall_guard', {method: 'POST', json: {open_chat: $('#rgOpen').checked}});
       if (r.ok === false) throw new Error(r.error || '保存失败');
       rg = {...rg, open_chat: r.open_chat};
+    });
+
+    $('#rnOn').onchange = onDirty('notify');
+    save('notify', async () => {
+      const r = await A(id, '/api/bot/recall_notify', {method: 'POST', json: {enabled: $('#rnOn').checked}});
+      if (r.ok === false) throw new Error(r.error || '保存失败');
+      rn = {...rn, enabled: r.enabled};
     });
 
     save('pace', async () => {

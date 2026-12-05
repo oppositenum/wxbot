@@ -112,16 +112,36 @@ def _open_for_fetch(chat):
     return ok
 
 
+def _notify_recalls(sess):
+    """撤回转发:所有会话(不限监听列表)里有「撤回」迹象的,读最近消息,把新的撤回发到文件传输助手。"""
+    from core import messages, recall_notify
+    now = time.time()
+    for chat, s in sess.items():
+        if chat in ("filehelper", "weixin", "fmessage", "medianote") or chat.startswith(("gh_", "@")):
+            continue
+        recent = (s.get("last_timestamp") or 0) > now - recall_notify.FRESH
+        if not (recent or "撤回" in (s.get("summary") or "")):
+            continue
+        try:
+            recall_notify.process(chat, messages.get_messages(chat, limit=15))
+        except Exception as e:      # noqa: BLE001
+            _stats["errors"] += 1
+            _log(f"撤回转发出错 {chat}: {e}")
+
+
 def _tick(rules, since):
     scope = _scope(rules)
-    if not scope:
+    from core import messages, recall_notify
+    notify_on = recall_notify.enabled(rules)
+    if not scope and not notify_on:
         return
-    from core import messages
     try:
         sess = {s["username"]: s for s in messages.list_sessions(limit=60)}
     except Exception:       # noqa: BLE001
         return
     open_on = bool((rules.get("recall_guard") or {}).get("open_chat"))
+    if notify_on:
+        _notify_recalls(sess)
     for chat in scope:
         s = sess.get(chat)
         if not s or (s.get("last_timestamp") or 0) < since - 2:

@@ -482,6 +482,9 @@ def backend(acct):
 # 这一轮没进去就停手,直到恢复在线或人手动操作(启动/重启/点进入微信)——
 # 2026-11-29 主号被微信判「账号状态异常,本次登录已失效」,旧逻辑每 10 分钟又点一轮,整夜反复发起登录,只会更糟。
 _auto_enter_at = {}
+# 「进入微信」按钮在屏幕正中偏下约 104px:按实际分辨率算(1920x1080 是 959,644;辛巴 1360x900 是 679,554)。
+# 以前写死 959,636,在小屏容器里点空了,所以那个号永远自动进不去。
+ENTER_CLICK = 'read W H < <(DISPLAY=:0 xdotool getdisplaygeometry); DISPLAY=:0 xdotool mousemove $((W/2-1)) $((H/2+104)) click 1'
 _FAILED_FILE = DATA / "auto_enter_failed.json"      # 存盘:控制台重启后也不对异常账号再点一轮
 
 
@@ -521,7 +524,7 @@ async def _auto_enter(acct, tries=3):
     b = backend(acct)
     for _ in range(tries):
         try:
-            await docker.exec(acct["container"], ["bash", "-lc", "DISPLAY=:0 xdotool mousemove 959 636 click 1"])
+            await docker.exec(acct["container"], ["bash", "-lc", ENTER_CLICK])
         except Exception as e:  # noqa: BLE001
             print(f"[console] {acct['container']} 自动进入微信失败:{e}", flush=True)
             return
@@ -1035,7 +1038,7 @@ async def api_action(request):
                               "nohup wechat >/dev/null 2>&1 &"])
         elif op == "enter_wechat":
             # 4.1.13 重启后的「进入微信」按钮(1920x1080 屏幕上登录框居中)
-            await docker.exec(acct["container"], ["bash", "-lc", "DISPLAY=:0 xdotool mousemove 959 636 click 1"])
+            await docker.exec(acct["container"], ["bash", "-lc", ENTER_CLICK])
         else:
             return web.json_response({"ok": False, "error": "不支持的操作"}, status=400)
     except DockerError as e:

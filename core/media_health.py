@@ -25,7 +25,7 @@ PENDING_MIN_AGE = 120              # 秒:停在「发送中」超过这么久才
 STUCK_MIN_AGE = 25                 # 秒:发出后超过这么久还 status=5 才判卡(给正常上传留时间)
 STUCK_MAX_AGE = 3600               # 秒:太老的不管
 COOLDOWN = 600                     # 秒:两次自动重启至少间隔
-ENTER_X, ENTER_Y = 959, 636        # 4.1.13「进入微信」按钮(1920×1080 居中)
+# 「进入微信」按钮 = 屏幕中心偏下 104px(按实际分辨率算,1920x1080 和 1360x900 都对)
 
 _last_restart = 0.0
 _lock = threading.Lock()
@@ -109,7 +109,8 @@ def _enter_click(disp):
     subprocess.run(["bash", "-lc",
                     f"DISPLAY={disp} wmctrl -a 微信 2>/dev/null; "
                     f"DISPLAY={disp} xdotool search --name 微信 windowactivate 2>/dev/null; "
-                    f"DISPLAY={disp} xdotool mousemove {ENTER_X} {ENTER_Y} click 1 2>/dev/null"],
+                    f"read W H < <(DISPLAY={disp} xdotool getdisplaygeometry); "
+                    f"DISPLAY={disp} xdotool mousemove $((W/2-1)) $((H/2+104)) click 1 2>/dev/null"],
                    capture_output=True)
 
 

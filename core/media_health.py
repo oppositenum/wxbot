@@ -118,7 +118,11 @@ def restart_wechat():
     """pkill + 重启微信 + 自动进入,发探针图确认恢复。返回是否恢复。"""
     disp = os.environ.get("DISPLAY", ":0")
     env = dict(os.environ, DISPLAY=disp)
-    logf = os.path.expanduser("~/.local/state/ubuntu-wechat/wechat.log")
+    state = os.path.expanduser("~/.local/state")
+    sdir = next((os.path.join(state, d) for d in ("ubuntu-wechat", "wxbot") if os.path.isdir(os.path.join(state, d))),
+                os.path.join(state, "wxbot"))
+    os.makedirs(sdir, exist_ok=True)      # 标准镜像的状态目录叫 wxbot,以前写死 ubuntu-wechat 会让重启直接失败
+    logf = os.path.join(sdir, "wechat.log")
     _log("重启微信中…")
     subprocess.run(["pkill", "-x", "wechat"], capture_output=True)
     for _ in range(12):

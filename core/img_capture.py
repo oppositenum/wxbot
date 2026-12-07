@@ -9,6 +9,7 @@
 目录,零风控。缺点是拿不到微信自解的明文 temp(只拿加密 .dat),但 .dat 本就能离线解密。
 """
 import ctypes
+import json
 import os
 import struct
 import threading
@@ -87,10 +88,25 @@ class _Watcher(threading.Thread):
             os.makedirs(self.capdir, exist_ok=True)
             os.link(path, dst)          # 同一文件系统硬链,瞬时、不占空间
             _stats["linked"] += 1
+            self._note(path, name)
         except OSError as e:
             if not self._warned:        # link 失败只提示一次(多为权限/跨设备),不刷屏
                 self._warned = True
                 print(f"[img_capture] 硬链失败(之后不再提示): {e}", flush=True)
+
+    def _note(self, path, name):
+        """记一笔「哪个会话目录、什么时候来了哪个文件」。撤回后微信会清掉消息和图片的映射,
+        只靠文件名 hash 找不回图;有了这份索引,可按「会话 + 时间窗」把刚撤回的图捞回来。"""
+        try:
+            p = path.replace("\\", "/")
+            i = p.find("/msg/attach/")
+            chat_md5 = p[i + 12:].split("/", 1)[0] if i >= 0 else ""
+            if not chat_md5:
+                return
+            with open(os.path.join(self.capdir, ".index.jsonl"), "a", encoding="utf-8") as f:
+                f.write(json.dumps({"n": name, "c": chat_md5, "t": round(time.time(), 2)}) + "\n")
+        except OSError:
+            pass
 
     def _add(self, path):
         wd = self._libc.inotify_add_watch(self.fd, path.encode("utf-8", "surrogateescape"), _MASK)

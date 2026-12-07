@@ -209,6 +209,49 @@ def _capture_lookup(h):
     return None
 
 
+def capture_recent_for_chat(chat_username, around_ts, before=300, after=20, tail=4000):
+    """撤回后映射没了,按「会话目录 md5 + 抢到的时间窗」从秒抢索引里捞图。
+    返回 (bytes, is_thumb) 或 None。同一时间窗里取最清晰的一张(_h > _b > 原图 > _t),同级取最新。"""
+    d = _capture_dir()
+    idx = os.path.join(d, ".index.jsonl") if d else None
+    if not idx or not os.path.isfile(idx):
+        return None
+    cmd5 = hashlib.md5(chat_username.encode()).hexdigest()
+    try:
+        with open(idx, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - tail * 120))
+            lines = f.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return None
+    import json
+    rank = {"_h.dat": 4, "_b.dat": 3, ".dat": 2, "_t.dat": 1}
+    cands = []
+    for ln in lines:
+        try:
+            r = json.loads(ln)
+        except ValueError:
+            continue
+        if r.get("c") != cmd5 or not (around_ts - before <= r.get("t", 0) <= around_ts + after):
+            continue
+        n = r["n"]
+        suf = next((x for x in ("_h.dat", "_b.dat", "_t.dat", ".dat") if n.endswith(x)), None)
+        if suf:
+            cands.append((rank[suf], r["t"], n))
+    key = img_key()
+    for _rk, _t, n in sorted(cands, reverse=True):
+        p = os.path.join(d, n)
+        try:
+            data = open(p, "rb").read()
+            img = decrypt_dat(data, key) if key else None
+            if img and _valid_img(img):
+                return img, n.endswith("_t.dat")
+        except Exception:  # noqa: BLE001
+            continue
+    return None
+
+
 def _is_thumb_path(path):
     """微信文件名：_t 是缩略图，无后缀的 attach/Img 原图也很小。Bubble 的 _b 才是能看清的图。"""
     base = os.path.basename(path or "")

@@ -100,15 +100,25 @@ def _send_text(text):
 
 
 def _send_image_if_any(chat, m):
-    if not m.get("revoke_image") or not m.get("revoke_local_id"):
+    maybe_img = m.get("revoke_image") or not m.get("revoke_original")
+    if not maybe_img:
         return
     try:
         from core import direct_send, imgdec
-        path = imgdec._revoke_cache_path(chat, m["revoke_local_id"])
-        if not os.path.exists(path):
-            return
-        with open(path, "rb") as f:
-            data = f.read()
+        data = None
+        if m.get("revoke_local_id"):
+            path = imgdec._revoke_cache_path(chat, m["revoke_local_id"])
+            if os.path.exists(path):
+                with open(path, "rb") as f:
+                    data = f.read()
+        if data is None:
+            # 发出去没多久就被撤回(消息库里来不及见到这条图):按会话+时间窗从秒抢索引里捞
+            got = imgdec.capture_recent_for_chat(chat, m.get("create_time") or time.time())
+            if not got:
+                _log(f"撤回的图没捞到({chat}):秒抢索引里这个时间窗没有该会话的图")
+                return
+            data, thumb = got
+            _log(f"撤回的图从秒抢索引捞回({chat}){'(只有缩略图)' if thumb else ''}")
         direct_send.send_image(TARGET, direct_send.stage_image(data), TARGET_NAME, source="recall_notify")
     except Exception as e:      # noqa: BLE001
         _log(f"撤回的图片转发失败(文字提醒已发): {e}")

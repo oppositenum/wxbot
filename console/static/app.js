@@ -754,7 +754,7 @@ async function pageChats(view, id) {
       if (media) return `<div class="sys revoke-box"><div>${esc(m.content)}</div>${media}</div>`;
       return `<div class="sys">${esc(m.content)}</div>`;
     }
-    if (m.type === 47 && m.emoji_url) {
+    if ((m.type === 47 || m.category === 'sticker') && m.emoji_url) {
       const u = emojiSrc(m.emoji_url);
       if (u) return `<div class="msg ${m.is_self ? 'self' : ''}">${m.is_self ? '' : `<img class="avatar sm" src="${P('/api/avatar?username=' + encodeURIComponent(m.sender || cur.username))}" onerror="this.style.visibility='hidden'">`}
         <img class="emoji" src="${u}" alt="表情" onclick="lightbox(this.src)" onerror="this.replaceWith('[表情]')"></div>`;
@@ -767,6 +767,13 @@ async function pageChats(view, id) {
     else if (m.type === 48 && m.location) {
       const L = m.location, q = L.lat != null ? `https://uri.amap.com/marker?position=${L.lng},${L.lat}&name=${encodeURIComponent(L.name || L.address || '')}` : '';
       body = `<div class="loc-card">📍 <b>${esc(L.name || L.address || '位置')}</b>${L.address && L.name ? `<div class="faint small">${esc(L.address)}</div>` : ''}${L.category ? `<div class="faint small">${esc(L.category.replace(/:/g, ' · '))}${L.price ? ' · 人均¥' + esc(L.price) : ''}${L.hours ? ' · ' + esc(L.hours) : ''}</div>` : ''}${q ? `<a href="${q}" target="_blank" rel="noopener">在地图中打开</a>` : ''}</div>`;
+    }
+    else if (m.category === 'pat') return `<div class="sys">👋 ${esc(m.content)}</div>`;
+    else if (m.category === 'merged' && m.meta && m.meta.items) {
+      body = `<div class="merged-card"><b>${esc(m.meta.title || '聊天记录')}</b>${m.meta.items.slice(0, 6).map((i) => `<div class="faint small">${esc(i.name)}：${esc(i.text)}</div>`).join('')}${m.meta.count > 6 ? `<div class="faint small">… 共 ${m.meta.count} 条</div>` : ''}</div>`;
+    }
+    else if (m.meta && m.meta.nickname && m.content.startsWith('[视频号]')) {
+      body = `<div class="loc-card">🎬 <b>${esc(m.meta.nickname)}</b>${m.meta.desc ? `<div class="faint small">${esc(m.meta.desc)}</div>` : ''}${m.meta.duration ? `<div class="faint small">视频号 · ${m.meta.duration}秒</div>` : ''}</div>`;
     }
     else if (m.article && !m.refer) body = cardHtml(m.article);
     else body = linkify(m.content || `[${m.type_name || m.type}]`);

@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import config  # noqa: E402
 from core import db  # noqa: E402
 from core import msgclass  # noqa: E402
+from core import msgrich  # noqa: E402
 
 _ncache = {"t": 0, "m": {}}
 
@@ -565,14 +566,43 @@ def get_messages(username, limit=50, before=None):
                         item["content"] = art["title"] or art["des"] or "[链接/文件]"
                 else:
                     item["content"] = title or "[链接/文件/小程序]"
+        # 富消息:拍一拍/视频号/合并转发/商店表情/转账红包/系统模板通知
+        rich = None
+        if real_type == 49:
+            at = msgrich.appmsg_type(body)
+            if at == "62":
+                rich = msgrich.parse_pat(body)
+                if rich:
+                    item["category"], item["category_name"] = "pat", "拍一拍"
+            elif at in ("51", "63"):
+                rich = msgrich.parse_finder(body)
+            elif at == "19":
+                rich = msgrich.parse_merged(body)
+            elif at == "8":
+                rich = msgrich.parse_store_emoji(body)
+                if rich and rich.get("emoji_url"):
+                    item["emoji_url"] = rich["emoji_url"]
+            elif item.get("category") in ("transfer", "red_packet"):
+                t = msgrich.pay_text(item["category"], cat_meta or {}, body)
+                rich = {"text": t, "meta": {}} if t else None
+            if rich and rich.get("text"):
+                item["content"] = rich["text"]
+                if rich.get("meta"):
+                    item["meta"] = {**(item.get("meta") or {}), **rich["meta"]}
+        elif real_type == 10000:
+            rich = msgrich.parse_sysmsg_template(body)
+            if rich:
+                item["content"] = rich["text"]
+                item["type_name"] = "系统"
+                item["meta"] = rich["meta"]
         # 撤回等系统消息 → 友好文本
-        sysmsg = _parse_sysmsg(body)
+        sysmsg = None if rich else _parse_sysmsg(body)
         if sysmsg:
             item["content"] = sysmsg
             item["type_name"] = "系统"
             item["revoke"] = True
         # 兜底：内容仍是媒体/系统 XML → 占位符（视频/名片/小视频等）
-        elif item["content"] and item["content"].lstrip().startswith("<"):
+        elif not rich and item["content"] and item["content"].lstrip().startswith("<"):
             item["content"] = _media_placeholder(str(real_type), item["content"])
         out.append(item)
 

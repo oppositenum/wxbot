@@ -525,7 +525,7 @@ def get_messages(username, limit=50, before=None):
                 item["emoji_url"] = url
             item["content"] = "[表情]"
         if real_type == 48:
-            loc = (cat_meta_loc := msgclass.parse_location(body))
+            loc = msgclass.parse_location(body)
             if loc:
                 item["location"] = loc
                 item["content"] = msgclass.location_text(loc)

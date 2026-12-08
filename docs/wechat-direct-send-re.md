@@ -304,6 +304,17 @@ Ghidra 全量分析 130MB 约 45 分钟（8 核，10G 内存），`PreFast.java`
 - **坑**：原生 .so 的 socket 服务是单连接串行，**后台进程常驻一条连接时，另开进程测会一直卡住**（超时 BlockingIOError）；测试时先停后台（`pkill -f "[p]ython3 /app/server.py"`，方括号避免杀到自己），在同一条命令里跑测试脚本。
 - **范围**：只有装了 `libwxdirect.so` 的号（目前 w2）能同步；其他号退回本地置顶（`work/pin_overrides.json`），接口返回 `synced:false`。
 
+### 3.18 合并转发（4.1.13，2026-12-08）
+
+后台会话里「多选 → 合并转发」要直发，调的是界面「多选→合并转发」同一条路径：
+
+- **怎么找的**：gdb 在核心发送 `0x6306088` 下断点（x1=`shared_ptr<Req>`），界面点合并转发时 Req 的 vtable 是 `0xa1dac30`、`+0xe4=49`、`+0xe8=19`（appmsg type 19 = 聊天记录），内容串是空的——**XML 不在 Req 里，是发送协程用两个 vector 现拼的**：`+0x630` = `vector<消息引用>`（元素 0x48：会话串、`+0x18` u32 秒级时间、`+0x1c` u32 本地 id、`+0x20` u64 毫秒时间、`+0x40` sortSeq），`+0x690` = `vector<shared_ptr<消息行>>`（行 = 撤回路径里 `toRow` 转出来的那种，`RV_ROWSIZE` 字节）。
+- **Req 类**：文字 maker 造的 Req 只有 `0x5f0` 字节（vtable 不同），不能用——`+0x630/+0x690` 会越界写坏堆（实测写出了邻近对象里的 "Keep-Alive" 字样）。要用 `ctor 0x51da4dc(blk)` 在 `0x18+0x6c0` 字节的 make_shared 块上构造真 Req（控制块自带，引用计数就是 1），再填 `to(+0x90)`、`+0x7c=1`、`+0x84=7`、type/sub，最后 `shared_ptr{obj=blk+0x18, ctrl=blk}` 交给核心发送。
+- **行的 shared_ptr**：自己 `calloc(0x18+rowSize)`，`[1]=[2]=0x40000000`（引用计数给大，永不释放，不会触发控制块虚函数），行拷进 `+0x18`；时间/本地 id/sortSeq 用 `ROW_TIME/ROW_LOCALID/ROW_SORTSEQ` 从行里取。
+- **直发实现**：`wxdirect.c` `f_call` 加 mode 6，socket op=10（`[to][chat][u32 n]{[u64 localId][u64 createTime]}*n`，一次最多 100 条），profile 里 `fwd` 项（`ctor/list/rows/reqSize`）。`core/direct_send.forward_merged(chat, to, local_ids)`（只收文字消息，按时间排序）→ `/api/session/forward`；控制台会话页右上「☑ 多选」。
+- **验证**：辛巴（acc1）用 UI 抓到真 Req 与自造 Req 对比后，自造的单条合并转发发给夏以昼，对端出现「聊天记录」卡片，微信不崩。
+- **坑**：① 媒体消息转发要带文件（图片/视频有 CDN 字段），这版不做，后台只允许勾选文字消息；② gdb 附加期间用 `kill -9 gdb` 会把微信带崩，用 `pkill -INT gdb` 才能干净脱离；③ 微信重启后，`frida_capture_supervisor` 附加有概率把微信卡在 ptrace 停止态，窗口一直不出来，杀掉该进程后微信也会跟着没，重新拉起即可；④ restart_wechat 的探针图会占住 .so 的单连接，测试前确认它已结束。
+
 ### 3.15 数据库密钥（4.1.13，2026-11-28）
 
 4.1.13 起派生后的库密钥不常驻内存（WCDB 闲置会关连接并清零），`docker/linux_keys.py` 的内存扫描一个都抓不到。

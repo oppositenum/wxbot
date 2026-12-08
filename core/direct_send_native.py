@@ -15,6 +15,7 @@ SOCK_PATH = os.environ.get("WXDIRECT_SOCK", "/tmp/wxdirect.sock")
 
 OP_READY, OP_SEND, OP_IMAGE, OP_VIDEO, OP_FILE, OP_VOICE, OP_REVOKE, OP_POLL = 1, 2, 3, 4, 5, 6, 7, 8
 OP_PIN = 9
+OP_FORWARD = 10
 
 
 class NativeError(Exception):
@@ -131,6 +132,13 @@ class NativeExports:
     def set_top(self, chat, on):
         """会话置顶/取消置顶(同步到微信账号,和界面右键「置顶」同一条内部路径)。"""
         return self._send_reply(self._call(bytes([OP_PIN]) + _str(chat) + bytes([1 if on else 0])))
+
+    def forward_merged(self, to, chat, refs):
+        """合并转发:chat 里的若干条消息 [(local_id, create_time)] → to,和界面「多选→合并转发」同一条内部路径。"""
+        body = bytes([OP_FORWARD]) + _str(to) + _str(chat) + struct.pack(">I", len(refs))
+        for lid, ct in refs:
+            body += struct.pack(">QQ", int(lid), int(ct))
+        return self._send_reply(self._call(body))
 
     def poll(self):
         d = self._call(bytes([OP_POLL]))

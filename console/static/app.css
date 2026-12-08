@@ -311,3 +311,12 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; min-height:
 .msg-card .mc-link { align-self: flex-start; font-size: 13px; border-top: 1px solid var(--line-2); padding-top: 6px; width: 100%; }
 .msg-card .mc-row + .mc-row { border-top: 1px solid var(--line-2); padding-top: 6px; }
 .bubble a { color: var(--blue, #2563eb); word-break: break-all; }
+
+/* 多选 / 合并转发 */
+.selbar { display: flex; gap: 8px; align-items: center; padding: 10px 14px; border-top: 1px solid var(--border, #e5e7eb); background: var(--gray-50, #f9fafb); }
+.msg.selmode { cursor: pointer; }
+.msg.selmode .bubble { pointer-events: none; }
+.msg.picked .bubble { outline: 2px solid var(--primary, #07c160); }
+.sel-box { flex: none; width: 18px; height: 18px; margin-top: 8px; border: 1.5px solid #bbb; border-radius: 50%; background: #fff; }
+.sel-box.on { background: var(--primary, #07c160); border-color: var(--primary, #07c160); box-shadow: inset 0 0 0 3px #fff; }
+.sel-box.off { opacity: .35; border-style: dashed; }

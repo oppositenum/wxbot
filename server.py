@@ -2004,6 +2004,24 @@ def api_session_pin():
     return jsonify({"ok": True, "username": u, "pinned": pinned, "synced": synced, "error": err})
 
 
+@app.post("/api/session/forward")
+def api_session_forward():
+    """合并转发:把 chat 里选中的文字消息(local_ids)以「聊天记录」卡片发给 to。走底层直发。"""
+    d = request.get_json(silent=True) or {}
+    chat = str(d.get("chat") or "").strip()
+    to = str(d.get("to") or "").strip()
+    ids = d.get("local_ids") or []
+    if not chat or not to or not isinstance(ids, list) or not ids:
+        return jsonify({"ok": False, "error": "缺少会话/目标/消息"}), 400
+    try:
+        from core import direct_send
+        r = direct_send.forward_merged(chat, to, ids, source="console")
+    except Exception as e:  # noqa: BLE001
+        return jsonify({"ok": False, "code": getattr(e, "code", "failed"),
+                        "error": str(getattr(e, "message", "") or e)}), 200
+    return jsonify({"ok": True, "count": len(ids), "message": r.get("message", "")})
+
+
 _EMOJI_HOST = re.compile(r"(?:^|\.)(?:tc\.qq\.com|qpic\.cn|qlogo\.cn|weixin\.qq\.com|wechat\.com)$", re.I)
 _emoji_cache = {}
 

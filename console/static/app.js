@@ -543,6 +543,7 @@ async function pageChats(view, id) {
     <div class="chat-list"><div class="search"><input class="input" id="q" placeholder="搜索会话"></div><div class="chat-items" id="items"><div class="empty"><span class="spinner" style="margin:auto"></span></div></div></div>
     <div class="chat-pane" id="pane"><div class="empty" style="margin:auto"><div class="big">💬</div>选择左边的会话</div></div></div>`;
   let sessions = [], cur = null, quote = null, sig = '';
+  let selMode = false, sel = new Set(), lastMs = [];
   const P = (p) => `/a/${id}${p}`;
   let listSig = '';
   async function loadSessions() {
@@ -612,15 +613,23 @@ async function pageChats(view, id) {
   }
   $('#q').oninput = drawList;
   function open(x) {
-    cur = x; quote = null; sig = ''; drawList(); $('#chat').classList.add('open');
+    cur = x; quote = null; sig = ''; selMode = false; sel = new Set(); lastMs = []; drawList(); $('#chat').classList.add('open');
     $('#pane').innerHTML = `<div class="chat-head"><button class="btn ghost sm menu-btn" id="back">←</button><img class="avatar sm" src="${P('/api/avatar?username=' + encodeURIComponent(x.username))}" onerror="this.style.visibility='hidden'">
       <div class="grow"><b class="ellipsis">${esc(x.name || x.username)}</b><div class="faint small mono">${esc(x.username)}</div></div>
-      ${x.is_group ? '<button class="btn sm" id="atBtn">@ 成员</button>' : ''}</div>
+      ${x.is_group ? '<button class="btn sm" id="atBtn">@ 成员</button>' : ''}<button class="btn sm" id="selBtn" title="多选消息,合并转发">☑ 多选</button></div>
       <div class="msgs" id="msgs"><div class="empty"><span class="spinner" style="margin:auto"></span></div></div>
+      <div class="selbar" id="selbar" style="display:none"></div>
       <div class="compose"><div id="qbar"></div><textarea id="text" placeholder="输入消息，Enter 发送，Shift+Enter 换行；图片可直接粘贴或拖进来"></textarea>
       <input type="file" id="imgFile" accept="image/*" style="display:none">
       <div class="row"><button class="btn sm ghost" id="imgBtn" title="发图片">🖼️ 图片</button><span class="faint small grow" id="sendHint">${s.send_mode === 'direct' ? '直发' : '界面发送'} · 可粘贴/拖图 · 群里写「@成员名」会变成真 @（直发）</span><button class="btn primary" id="sendBtn">发送</button></div></div>`;
     $('#back').onclick = () => $('#chat').classList.remove('open');
+    $('#selBtn').onclick = () => setSel(!selMode);
+    $('#msgs').onclick = (e) => {
+      if (!selMode) return;
+      const row = e.target.closest('.msg[data-lid]'); if (!row) return;
+      const k = row.dataset.lid; if (sel.has(k)) sel.delete(k); else sel.add(k);
+      drawSel(); loadMsgs(true);
+    };
     const ta = $('#text');
     ta.onkeydown = (e) => {
       if (atPop.open && atKey(e)) return;                  // @ 列表打开时,方向键/回车/Tab/Esc 先给列表
@@ -786,9 +795,11 @@ async function pageChats(view, id) {
       && (Math.floor(Date.now() / 1000) - (m.create_time || 0) < 120);
     const tools = (canQuote ? `<button class="btn ghost sm" data-q="${m.local_id}" title="引用回复">↩</button>` : '')
       + (canRevoke ? `<button class="btn ghost sm" data-rev="${m.local_id}" title="撤回（2分钟内）">⟲</button>` : '');
-    return `<div class="msg ${m.is_self ? 'self' : ''}">${m.is_self ? '' : `<img class="avatar sm" src="${P('/api/avatar?username=' + encodeURIComponent(m.sender || cur.username))}" onerror="this.style.visibility='hidden'">`}
+    const canSel = selMode && m.local_id && m.type === 1;   // 合并转发暂只支持文字消息;其它类型显示占位、不可选
+    const box = !selMode ? '' : canSel ? `<span class="sel-box ${sel.has(String(m.local_id)) ? 'on' : ''}"></span>` : '<span class="sel-box off" title="暂只支持文字消息"></span>';
+    return `<div class="msg ${m.is_self ? 'self' : ''} ${selMode ? 'selmode' : ''} ${canSel && sel.has(String(m.local_id)) ? 'picked' : ''}" ${canSel ? `data-lid="${m.local_id}"` : ''}>${box}${m.is_self ? '' : `<img class="avatar sm" src="${P('/api/avatar?username=' + encodeURIComponent(m.sender || cur.username))}" onerror="this.style.visibility='hidden'">`}
       <div>${who}<div class="bubble">${body}</div></div>
-      ${tools ? `<div class="msg-tools">${tools}</div>` : ''}</div>`;
+      ${tools && !selMode ? `<div class="msg-tools">${tools}</div>` : ''}</div>`;
   }
   async function revokeMsg(localId, btn) {
     if (!cur) return;
@@ -803,7 +814,8 @@ async function pageChats(view, id) {
     if (!cur) return; const u = cur.username;
     let ms; try { ms = await A(id, `/api/messages?chat=${encodeURIComponent(u)}&limit=60`); } catch (e) { return; }
     if (!cur || cur.username !== u) return;
-    const ns = ms.map((m) => m.local_id + ':' + m.type + ':' + (m.content || '').length).join(',');
+    lastMs = ms;
+    const ns = (selMode ? 'S' + [...sel].join('.') + '|' : '') + ms.map((m) => m.local_id + ':' + m.type + ':' + (m.content || '').length).join(',');
     if (ns === sig && !force) return; sig = ns;
     const box = $('#msgs'); const atBottom = force || box.scrollHeight - box.scrollTop - box.clientHeight < 80;
     let last = 0; let h = '';
@@ -812,6 +824,30 @@ async function pageChats(view, id) {
     $$('[data-q]', box).forEach((b) => b.onclick = () => { const m = ms.find((x) => String(x.local_id) === b.dataset.q); quote = m; drawQuote(); $('#text').focus(); });
     $$('[data-rev]', box).forEach((b) => b.onclick = () => revokeMsg(b.dataset.rev, b));
     if (atBottom) box.scrollTop = box.scrollHeight;
+  }
+  function setSel(on) {
+    selMode = on; sel = new Set(); drawSel(); sig = ''; loadMsgs(true);
+    const b = $('#selBtn'); if (b) b.textContent = on ? '✕ 退出多选' : '☑ 多选';
+  }
+  function drawSel() {
+    const bar = $('#selbar'); if (!bar) return;
+    bar.style.display = selMode ? '' : 'none';
+    $('.compose') && ($('.compose').style.display = selMode ? 'none' : '');
+    bar.innerHTML = selMode ? `<span class="grow">已选 <b>${sel.size}</b> 条文字消息 · 点消息勾选（图片/语音等暂不支持合并转发）</span><button class="btn primary" id="fwdBtn" ${sel.size ? '' : 'disabled'}>合并转发</button><button class="btn" id="selCancel">取消</button>` : '';
+    if (selMode) { $('#selCancel').onclick = () => setSel(false); $('#fwdBtn').onclick = (e) => forwardSel(e.currentTarget); }
+  }
+  async function forwardSel(btn) {
+    if (!cur || !sel.size) return;
+    const list = sessions.filter((x) => x.category !== 'folder' && x.username && !x.username.startsWith('__'));
+    const f = await modal({title: `合并转发 ${sel.size} 条消息`,
+      body: `<p class="muted small">转发给：</p><select class="input" id="fwdTo" size="10" style="width:100%;height:240px">${list.map((x) => `<option value="${esc(x.username)}">${esc(x.name || x.username)}${x.is_group ? '（群）' : ''}</option>`).join('')}</select>`, ok: '转发'});
+    if (!f || !f.fwdTo) { if (f) toast('没选转发对象', 'err'); return; }
+    const ids = [...sel].map(Number).sort((a, b) => a - b);
+    busy(btn, async () => {
+      const r = await A(id, '/api/session/forward', {method: 'POST', json: {chat: cur.username, to: f.fwdTo, local_ids: ids}});
+      if (!r.ok) throw new Error(r.error || '合并转发失败');
+      toast(`已合并转发 ${r.count} 条`, 'ok'); setSel(false);
+    });
   }
   function drawQuote() {
     $('#qbar').innerHTML = quote ? `<div class="quote-bar"><span class="grow ellipsis">引用 ${esc(quote.sender_name || (quote.is_self ? '我' : ''))}：${esc(quote.content || '')}</span><button class="btn ghost sm" id="qx">✕</button></div>` : '';

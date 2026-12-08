@@ -416,7 +416,8 @@ def _dispatch(row, call, wait=WAIT_SECONDS):
                        "voice_unsupported": "当前微信版本不能直发语音条",
                        "at_unsupported": "当前微信版本还没适配 @ 提醒",
                        "quote_unsupported": "当前微信版本还没适配引用回复",
-                       "pin_unsupported": "当前微信版本/通道还没适配底层置顶"}.get(code, code)
+                       "pin_unsupported": "当前微信版本/通道还没适配底层置顶",
+                       "forward_unsupported": "当前微信版本/通道还没适配底层合并转发"}.get(code, code)
                 raise DirectSendError(code, msg)
             deadline = time.time() + wait
             step, p = 0, {}
@@ -714,6 +715,62 @@ def set_top(chat, on=True, source="manual"):
     row = {"t": int(time.time()), "kind": "pin", "chat": chat, "name": "",
            "content": "置顶" if on else "取消置顶", "source": source}
     return _dispatch(row, call, wait=15.0)
+
+
+FORWARD_MAX = 100
+
+
+def _lookup_text_messages(chat, local_ids):
+    """合并转发要的 (local_id, create_time)。只收文字消息(type 1);媒体消息转发要带文件,暂不做。"""
+    from core import db, messages
+    table = messages.msg_table(chat)
+    con = db.connect("message")
+    try:
+        if not db.table_exists(con, table):
+            raise DirectSendError("not_found", "找不到这个会话的消息")
+        out = {}
+        ids = sorted({int(x) for x in local_ids})
+        for i in range(0, len(ids), 200):
+            part = ids[i:i + 200]
+            for lid, lt, ct, seq in con.execute(
+                    f"SELECT local_id, local_type, create_time, sort_seq FROM {table} "
+                    f"WHERE local_id IN ({','.join('?' * len(part))})", part).fetchall():
+                out[int(lid)] = (int(lt), int(ct), int(seq))
+    finally:
+        con.close()
+    return ids, out
+
+
+def forward_merged(chat, to, local_ids, source="manual"):
+    """把 chat 里选中的文字消息合并转发给 to(微信里的「聊天记录」卡片)。成功返回结果字典;失败抛 DirectSendError。"""
+    chat = _check_chat(chat)
+    to = _check_chat(to)
+    if chat.startswith("__") or to.startswith("__"):
+        raise DirectSendError("bad_chat", "不是真实会话")
+    try:
+        ids = [int(x) for x in (local_ids or [])]
+    except (TypeError, ValueError):
+        raise DirectSendError("bad_param", "消息编号不对")
+    if not ids:
+        raise DirectSendError("bad_param", "没有选消息")
+    if len(ids) > FORWARD_MAX:
+        raise DirectSendError("too_many", f"一次最多合并转发 {FORWARD_MAX} 条")
+    ids, info = _lookup_text_messages(chat, ids)
+    missing = [i for i in ids if i not in info]
+    if missing:
+        raise DirectSendError("not_found", "有消息没找到(库可能还没同步,稍等再试)")
+    bad = [i for i in ids if info[i][0] != 1]
+    if bad:
+        raise DirectSendError("not_text", f"有 {len(bad)} 条不是文字消息,暂不支持合并转发")
+    refs = sorted(((i, info[i][1]) for i in ids), key=lambda x: (x[1], x[0]))
+    row = {"t": int(time.time()), "kind": "forward", "chat": to, "name": "",
+           "content": f"合并转发 {len(refs)} 条(来自 {chat})", "source": source}
+
+    def call(ex):
+        if not hasattr(ex, "forward_merged"):
+            return {"ok": False, "error": "forward_unsupported"}
+        return ex.forward_merged(to, chat, refs)
+    return _dispatch(row, call, wait=20.0)
 
 
 _FNAME_DROP = re.compile(r"[\s\\/:*?\"<>|，。！？、；：,.!?;~…—'“”‘’()（）\[\]【】]+")

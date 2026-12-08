@@ -67,6 +67,13 @@ def main():
         out.append("#define HAVE_PIN 1")
         d("PIN_SVC", p["pin"]["svc"])
         d("PIN_SETTOP", p["pin"]["setTop"])
+    # 合并转发(没有该项的 profile 不生成)
+    if p.get("fwd"):
+        out.append("#define HAVE_FWD 1")
+        d("FWD_CTOR", p["fwd"]["ctor"])
+        d("FWD_LIST", p["fwd"]["list"])
+        d("FWD_ROWS", p["fwd"]["rows"])
+        d("FWD_REQSIZE", p["fwd"]["reqSize"])
     # 引用
     d("Q_ROWOFF", q["rowOff"])
     d("Q_ROWSET", q["rowSet"])

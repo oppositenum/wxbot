@@ -119,6 +119,48 @@ static void f_call(struct F *s) {
         G[2]++; G[11] = 9; return;
     }
 #endif
+#ifdef HAVE_FWD
+    if (G[16] == 6) {   /* 合并转发:new 一个真 Req(ctor),FWD_ROWS=vector<shared_ptr<行>>,FWD_LIST=vector<消息引用> */
+        unsigned char *m = (unsigned char *)G[33];
+        unsigned char *row = (unsigned char *)G[34];
+        uint64_t n = G[53]; const uint64_t *pr = (const uint64_t *)G[52];
+        ((x8_fn)g_tc)((void *)b[0], 0, 0, 0, c); if (!c[0]) { G[11] = 3; return; }
+        if (*(uint64_t *)c[0] != (uint64_t)g_svcvt) { G[11] = 4; return; }
+        uint64_t *sps = calloc(n ? n : 1, 16);
+        unsigned char *els = calloc(n ? n : 1, 0x48);
+        for (uint64_t i = 0; i < n; i++) {
+            memset(m, 0, 0x400);
+            ((x8_fn3)g_mbl)((void *)c[0], (void *)G[30], pr[2 * i], pr[2 * i + 1], (void *)m);
+            if (!m[G[40]]) { G[11] = 5; return; }
+            memset(row, 0, RV_ROWSIZE);
+            ((x8_fn)g_cv)((void *)m, 0, 0, 0, (void *)row);
+            uint64_t *rb = calloc(1, 0x18 + RV_ROWSIZE + 0x40);
+            rb[1] = 0x40000000; rb[2] = 0x40000000;           /* 引用计数给大,永不释放 */
+            memcpy((char *)rb + 0x18, row, RV_ROWSIZE);
+            sps[2 * i] = (uint64_t)rb + 0x18; sps[2 * i + 1] = (uint64_t)rb;
+            unsigned char *el = els + 0x48 * i;
+            ((fn2)g_sa)(el, (void *)G[30]);
+            uint32_t tm = *(uint32_t *)(row + G[45]), lid = *(uint32_t *)(row + G[46]);
+            *(uint32_t *)(el + 0x18) = tm; *(uint32_t *)(el + 0x1c) = lid;
+            *(uint64_t *)(el + 0x20) = (uint64_t)tm * 1000;
+            *(uint64_t *)(el + 0x40) = *(uint64_t *)(row + G[47]);
+        }
+        unsigned char *blk = ((new_fn)g_new)(0x18 + FWD_REQSIZE + 0x40);
+        memset(blk, 0, 0x18 + FWD_REQSIZE + 0x40);
+        ((void (*)(void *))A(FWD_CTOR))(blk);
+        unsigned char *q6 = blk + 0x18;
+        ((fn2)g_sa)(q6 + FLD_TO, (void *)G[38]);
+        *(uint32_t *)(q6 + FLD_ONE) = 1; *(uint32_t *)(q6 + FLD_SEVEN) = 7;
+        *(uint32_t *)(q6 + FLD_TYPE) = 49; *(uint32_t *)(q6 + FLD_SUB) = 19;
+        uint64_t *v9 = (uint64_t *)(q6 + FWD_ROWS);
+        v9[0] = (uint64_t)sps; v9[1] = v9[2] = (uint64_t)(sps + 2 * n);
+        uint64_t *v6 = (uint64_t *)(q6 + FWD_LIST);
+        v6[0] = (uint64_t)els; v6[1] = v6[2] = (uint64_t)(els + 0x48 * n);
+        uint64_t *spq = calloc(1, 16);
+        spq[0] = (uint64_t)q6; spq[1] = (uint64_t)blk;
+        ((x8_fn)g_send)((void *)c[0], (void *)spq, 0, 0, (void *)&w[32]); G[2]++; G[11] = 9; return;
+    }
+#endif
     if (G[16] == 2 || G[16] == 3) {
         unsigned char *m = (unsigned char *)G[33];
         unsigned char *row = (unsigned char *)G[34];
@@ -398,6 +440,36 @@ static const char *do_revoke(const char *chat, size_t chat_n, uint64_t localid,
     return NULL;
 }
 
+#ifdef HAVE_FWD
+/* 合并转发:chat 里的若干条消息(localid,createtime)→ to */
+static const char *do_forward(const char *to, size_t to_n, const char *chat, size_t chat_n,
+                              const uint64_t *pairs, uint32_t n, uint64_t *calls_out) {
+    void *ex = executor();
+    if (!logged_in(ex)) return "not_logged_in";
+    if (n == 0 || n > 100) return "bad_param";
+    struct bag fg = {0};
+    reset_slots();
+    G[16] = 6;
+    G[30] = (uint64_t)long_str(&fg, chat, chat_n);
+    G[38] = (uint64_t)long_str(&fg, to, to_n);
+    uint64_t *pp = balloc(&fg, 16 * (size_t)n);
+    memcpy(pp, pairs, 16 * (size_t)n);
+    G[52] = (uint64_t)pp; G[53] = n;
+    G[33] = (uint64_t)balloc(&fg, 0x400);
+    G[34] = (uint64_t)balloc(&fg, RV_ROWSIZE + 0x40);
+    G[35] = 0; G[36] = 0; G[37] = 0;
+    const uint64_t go[12] = { RV_MSGFOUND, RV_ROWSIZE, Q_ROWOFF, Q_ROWSET, ROW_DISPNAME, ROW_TIME,
+                              ROW_LOCALID, ROW_SORTSEQ, Q_TIME, Q_LOCALID, Q_SORTSEQ, Q_FLAG };
+    for (int i = 0; i < 12; i++) G[40 + i] = go[i];
+    struct bag g = {0};
+    uint64_t c0 = G[3];
+    launch(ex, NULL, &g);
+    keep_forever(&fg); ring_push(&g);
+    *calls_out = c0;
+    return NULL;
+}
+#endif
+
 #ifdef HAVE_PIN
 static const char *do_pin(const char *chat, size_t chat_n, int on, uint64_t *calls_out) {
     void *ex = executor();
@@ -524,6 +596,28 @@ static void handle(const uint8_t *req, size_t rn, struct wr *w) {
         else { char *ch0 = dup0(&tmp, ch, cn); err = do_pin(ch0, cn, on, &calls); }
         for (int i = 0; i < tmp.n; i++) free(tmp.p[i]);
         free(tmp.p);
+#endif
+        if (err) reply_err(w, err);
+        else { w->n = 0; wr_u8(w, 0); wr_u64(w, calls); }
+    } else if (op == 10) {   /* FORWARD: to, chat, n(u32), [localid u64, createtime u64]*n */
+        size_t tn, cn; const char *to = rd_str(&r, &tn); const char *ch = rd_str(&r, &cn);
+        uint32_t n = rd_u32(&r);
+        const char *err = "forward_unsupported"; uint64_t calls = 0;
+#ifdef HAVE_FWD
+        if (r.bad || !tn || !cn || n == 0 || n > 100) err = "bad_param";
+        else {
+            uint64_t *pairs = malloc(16 * (size_t)n);
+            for (uint32_t i = 0; i < n; i++) { pairs[2 * i] = rd_u64(&r); pairs[2 * i + 1] = rd_u64(&r); }
+            if (r.bad) err = "bad_param";
+            else {
+                struct bag tmp = {0};
+                char *to0 = dup0(&tmp, to, tn), *ch0 = dup0(&tmp, ch, cn);
+                err = do_forward(to0, tn, ch0, cn, pairs, n, &calls);
+                for (int i = 0; i < tmp.n; i++) free(tmp.p[i]);
+                free(tmp.p);
+            }
+            free(pairs);
+        }
 #endif
         if (err) reply_err(w, err);
         else { w->n = 0; wr_u8(w, 0); wr_u64(w, calls); }

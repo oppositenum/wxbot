@@ -76,6 +76,10 @@ PROFILES = {
         #   界面任务 0x6e5abd4 → svcA → svcB → 0x5faa8b8(x8=联系人服务) → SetTop 0x7558d30(svc, &用户名 std::string, bool)
         #   SetTop 内部取联系人行(0x3e0 字节,+0x54 是 flag,bit11=0x800 置顶)、改 flag、调 ModContact 0x7543624。
         "pin": {"svc": 0x5faa8b8, "setTop": 0x7558d30},
+        # 合并转发(2026-12-08 逆向,docs 3.18):界面「多选→合并转发」建的 Req 是 0x6c0 字节的真 Req(ctor 0x51da4dc,
+        # vtable 0xa1dac30,type49/sub19),+0x630=vector<消息引用 0x48>(会话/时间/本地id/ms/sortseq),
+        # +0x690=vector<shared_ptr<消息行>>;XML 由发送协程据这两个 vector 现拼。走核心发送 0x6306088。
+        "fwd": {"ctor": 0x51da4dc, "list": 0x630, "rows": 0x690, "reqSize": 0x6c0},
         "voice": True,       # 4.1.9+ 才有语音条
     },
 }

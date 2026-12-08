@@ -764,6 +764,10 @@ async function pageChats(view, id) {
     else if (m.type === 34) body = `<audio controls preload="none" src="${P(`/api/msgvoice?chat=${encodeURIComponent(cur.username)}&id=${m.local_id}`)}" style="height:32px;max-width:220px"></audio><div class="faint small">${esc(m.content)}</div>`;
     else if (m.type === 50) body = `<span class="call-rec">📞 ${esc(String(m.content || '[通话]').replace(/^\[(语音通话|通话)\]\s*/, '') || '通话')}</span>`;
     else if (m.type === 43) body = `<img src="${P(`/api/msgvideothumb?chat=${encodeURIComponent(cur.username)}&id=${m.local_id}`)}" onerror="this.replaceWith('[视频]')"><div class="faint small">视频</div>`;
+    else if (m.type === 48 && m.location) {
+      const L = m.location, q = L.lat != null ? `https://uri.amap.com/marker?position=${L.lng},${L.lat}&name=${encodeURIComponent(L.name || L.address || '')}` : '';
+      body = `<div class="loc-card">📍 <b>${esc(L.name || L.address || '位置')}</b>${L.address && L.name ? `<div class="faint small">${esc(L.address)}</div>` : ''}${L.category ? `<div class="faint small">${esc(L.category.replace(/:/g, ' · '))}${L.price ? ' · 人均¥' + esc(L.price) : ''}${L.hours ? ' · ' + esc(L.hours) : ''}</div>` : ''}${q ? `<a href="${q}" target="_blank" rel="noopener">在地图中打开</a>` : ''}</div>`;
+    }
     else if (m.article && !m.refer) body = cardHtml(m.article);
     else body = linkify(m.content || `[${m.type_name || m.type}]`);
     if (m.refer) body += `<div class="refer">${esc((m.refer.displayname ? m.refer.displayname + '：' : '') + (m.refer.content || ''))}</div>`;

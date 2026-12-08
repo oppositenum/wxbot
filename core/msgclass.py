@@ -98,6 +98,36 @@ def _pay_meta(body):
     return m
 
 
+_RE_LOC = re.compile(r"<location\b([^>]*?)/?>", re.S)
+_RE_ATTR = re.compile(r'(\w+)="([^"]*)"')
+
+
+def parse_location(body):
+    """位置消息(local_type 48)的 <location .../> → {name,address,lat,lng,category,city,price,hours};没有返回 {}。"""
+    m = _RE_LOC.search(body or "")
+    if not m:
+        return {}
+    import html
+    a = {k: html.unescape(v) for k, v in _RE_ATTR.findall(m.group(1))}
+    try:
+        lat, lng = float(a.get("x", "")), float(a.get("y", ""))
+    except ValueError:
+        lat = lng = None
+    out = {"name": a.get("poiname", ""), "address": a.get("label", ""), "lat": lat, "lng": lng,
+           "category": a.get("poiCategoryTips", ""), "city": a.get("cityname", ""),
+           "price": a.get("poiPriceTips", ""), "hours": a.get("poiBusinessHour", "")}
+    return {k: v for k, v in out.items() if v not in ("", None)}
+
+
+def location_text(loc):
+    """给人和 AI 读的一句话。"""
+    if not loc:
+        return "[位置]"
+    head = loc.get("name") or loc.get("address") or "某个位置"
+    extra = loc.get("address") if loc.get("name") and loc.get("address") else ""
+    return f"[位置] {head}" + (f"（{extra}）" if extra else "")
+
+
 def classify(real_type, body):
     """返回 (category_slug, category_name, meta_dict)。
     real_type: 顶层 local_type & 0xFFFF; body: 解压且去群发送者前缀后的原始内容(可能是XML)。"""
@@ -105,6 +135,10 @@ def classify(real_type, body):
     # 撤回(可能以 10000 系统消息或 10002 出现)
     if real_type == 10002 or "revokemsg" in b:
         return "revoke", CATEGORIES["revoke"], {}
+
+    if real_type == 48:
+        loc = parse_location(b)
+        return "location", CATEGORIES["location"], ({"location": loc} if loc else {})
 
     if real_type in _TOP and real_type != 49:
         cat = _TOP[real_type]

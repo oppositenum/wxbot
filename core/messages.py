@@ -524,6 +524,11 @@ def get_messages(username, limit=50, before=None):
             if url:
                 item["emoji_url"] = url
             item["content"] = "[表情]"
+        if real_type == 48:
+            loc = (cat_meta_loc := msgclass.parse_location(body))
+            if loc:
+                item["location"] = loc
+                item["content"] = msgclass.location_text(loc)
         if real_type == 34:
             from core.voice_text import from_packed
             transcript = from_packed(d.get("packed_info_data"))

@@ -2568,6 +2568,13 @@ def api_msgvideo():
     if not chat or not lid:
         return Response(status=400)
     path, mime = media.get_msg_video_path(chat, int(lid))
+    if not path and request.args.get("dl") == "1" and mime == "not-downloaded":
+        # 微信没下载过:让微信自己的 CDN 核心现下(libwxdirect.so op 11),下完再播
+        from core import video_dl
+        try:
+            path, mime = video_dl.download(chat, int(lid)), "video/mp4"
+        except video_dl.VideoDlError as e:
+            return Response(f"{e.code}: {e.message}", status=404)
     if not path:
         return Response(mime, status=404)
     resp = send_file(path, mimetype=mime, conditional=True)

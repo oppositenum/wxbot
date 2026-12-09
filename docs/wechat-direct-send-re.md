@@ -330,6 +330,28 @@ Ghidra 全量分析 130MB 约 45 分钟（8 核，10G 内存），`PreFast.java`
 默认只补验证不过的库，命中后写回账号 keys.json（先备份），不打印密钥。期间要让微信读一下目标库：
 `message_resource.db` 发个视频就会写（直发一段 1 秒测试视频到文件传输助手即可）。
 
+### 3.19 视频下载(4.1.13，2026-12-09)
+
+目标:控制台会话里能播"没在微信里点开过"的视频(微信只在点开播放后才把完整 mp4 留在本地)。
+
+- 点视频气泡上的 ⬇ 后,最终落到 mars::cdn 的 `StartC2CDownload`(`cdn_logic.cc`,`0x87079fc`,入参只有一个 taskinfo*),
+  内部 `_startDownloadMedia`(`0x87642c8`)。上层是一串协程任务(`0x67f9690` 等),不好直接构造,所以直接构造 taskinfo 调核心。
+- taskinfo 实际大小 **0x460**(`FUN_08867c70` 会读 `+0x448` 的 string,分配 0x440 会读到脏堆去解 protobuf 崩溃):
+  `+0x40` 任务 id(`<chat>_<create_time>_<localid>_32`)、`+0x58` cdnvideourl(XML `videomsg@cdnvideourl`)、
+  `+0x70` aeskey、`+0x88` 保存路径、`+0x148` 总长、`+0xa4`=-1,其余是常量模板(抓包取非零字,见 profile `dlvideo.words`)。
+  string 都是 libc++ 长串 `[cap|1, len, ptr]`,用微信的 `operator new` 分配。
+- `+0/+8` 是 `shared_ptr<事件监听>`,**必须非空**(置零后核心直接不下载)。核心只调它的 OnProgress/OnFinish/日志等通知
+  (vtable 次基类 `A[0x38]`/`A[0x40]`、主 `B[0x58]/[0x60]/[0x68]`),所以 .so 里放一个假对象:两张 vtable 全是返回 0 的桩,
+  控制块引用数设 0x40000000 永不释放,即可。
+- 任务 id 不能和还没结束的旧任务重名(`exist quota task … cancel first`),Python 侧末尾加时间戳。
+- 保存路径是我们自己定的(`/tmp/wxbot_vdl/…`,须是微信进程可写的目录),下的是**明文 mp4**(与微信自己落盘的字节完全一致,cmp 通过),
+  下完 Python 校验 `ftyp`、挪到 `msg/video/<yyyy-mm>/<基名>.mp4`(基名取 message_resource.db 的 packed_info)。
+- 老视频会在 CDN 过期(实测 10-28 的群视频点 ⬇ 不下载),过期的返回 download_failed。
+- 入口:wxdirect.c op 11 + `f_call` mode 7;`core/video_dl.py`;`/api/msgvideo?…&dl=1`;控制台点视频时先探测、没有就提示"正在向微信下载"。
+- 逆向方法:gdb 在 `0x87079fc` 断点,点 ⬇ 抓 taskinfo;把保存路径改成自定义名放行,证实核心独立于 UI 任务;
+  再在 `0xa2c3098/0xa2c2fb0/0xa2c31a0` vtable 各项下断点看核心实际调了监听的哪些方法。
+- w2(夏以昼)验证:本地 mp4 挪走后 1.2 秒拉回,与原文件 cmp 一致。
+
 ## 4. 微信升级后怎么重新定位
 
 先确认新版本 sha256 与 `core/direct_send.py` 里的 `SUPPORTED_SHA256` 不同。不同时直发会自动禁用（页面显示"微信版本未适配"），bot 回复会回退到界面自动化，所以不着急。

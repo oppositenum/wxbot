@@ -16,6 +16,7 @@ SOCK_PATH = os.environ.get("WXDIRECT_SOCK", "/tmp/wxdirect.sock")
 OP_READY, OP_SEND, OP_IMAGE, OP_VIDEO, OP_FILE, OP_VOICE, OP_REVOKE, OP_POLL = 1, 2, 3, 4, 5, 6, 7, 8
 OP_PIN = 9
 OP_FORWARD = 10
+OP_DLVIDEO = 11
 
 
 class NativeError(Exception):
@@ -138,6 +139,12 @@ class NativeExports:
         body = bytes([OP_FORWARD]) + _str(to) + _str(chat) + struct.pack(">I", len(refs))
         for lid, ct in refs:
             body += struct.pack(">QQ", int(lid), int(ct))
+        return self._send_reply(self._call(body))
+
+    def download_video(self, task_id, url, aeskey, path, total):
+        """让微信自己的 CDN 核心(mars::cdn StartC2CDownload)把一条视频下载到 path(明文 mp4)。"""
+        body = bytes([OP_DLVIDEO]) + _str(task_id) + _str(url) + _str(aeskey) + _str(path) \
+            + struct.pack(">Q", int(total))
         return self._send_reply(self._call(body))
 
     def poll(self):

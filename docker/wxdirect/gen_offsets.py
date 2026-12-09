@@ -74,6 +74,15 @@ def main():
         d("FWD_LIST", p["fwd"]["list"])
         d("FWD_ROWS", p["fwd"]["rows"])
         d("FWD_REQSIZE", p["fwd"]["reqSize"])
+    # 视频下载(没有该项的 profile 不生成)
+    if p.get("dlvideo"):
+        dl = p["dlvideo"]
+        out.append("#define HAVE_DL 1")
+        d("DL_START", dl["start"])
+        d("DL_SIZE", dl["size"])
+        d("DL_SIZEOFF", dl["sizeOff"])
+        out.append("#define DL_WORDS { " + ", ".join(f"{{0x{o:x}UL, 0x{v:x}ULL}}" for o, v in sorted(dl["words"].items())) + " }")
+        out.append(f"#define DL_NWORDS {len(dl['words'])}")
     # 引用
     d("Q_ROWOFF", q["rowOff"])
     d("Q_ROWSET", q["rowSet"])

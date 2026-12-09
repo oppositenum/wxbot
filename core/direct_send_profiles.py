@@ -80,6 +80,14 @@ PROFILES = {
         # vtable 0xa1dac30,type49/sub19),+0x630=vector<消息引用 0x48>(会话/时间/本地id/ms/sortseq),
         # +0x690=vector<shared_ptr<消息行>>;XML 由发送协程据这两个 vector 现拼。走核心发送 0x6306088。
         "fwd": {"ctor": 0x51da4dc, "list": 0x630, "rows": 0x690, "reqSize": 0x6c0},
+        # 视频下载:mars::cdn StartC2CDownload(taskinfo),taskinfo 0x440 字节;words=抓包模板里的非零字(偏移→值)
+        "dlvideo": {"start": 0x87079fc, "size": 0x460, "sizeOff": 0x148,
+                    "words": {0xa0: 0xffffffff00000004, 0xa8: 0xaaaaaa0100000000, 0xd8: 0x1, 0x100: 0xffff00000000,
+                              0x120: 0x280000000, 0x128: 0xffff00000002, 0x150: 0x3532323200000000,
+                              0x170: 0xaaaaaa0000020000, 0x178: 0x200000000, 0x180: 0x6d635f6400000000,
+                              0x1a0: 0xaaaaaaaa0000001e, 0x1b0: 0xaaaaaa00, 0x2b0: 0x3f800000,
+                              0x2b8: 0xffffffffffffffff, 0x318: 0x1, 0x338: 0x300000000, 0x378: 0x1,
+                              0x398: 0x3, 0x3d8: 0x3d0000003f800000, 0x420: 0x8, 0x428: 0x5}},
         "voice": True,       # 4.1.9+ 才有语音条
     },
 }

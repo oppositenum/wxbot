@@ -104,10 +104,21 @@ static void f_destroy(struct F *s) { (void)s; }
 static void *f_target(struct F *s, void *ti) { (void)s; (void)ti; return 0; }
 static void *f_target_type(struct F *s) { (void)s; return g_ti; }
 
+#ifdef HAVE_DL
+typedef uint64_t (*dl_fn)(void *);
+static void *g_dlstart;
+#endif
+
 /* f_call —— 逐字移植自 direct_send_agent.js 的 CModule。见该文件注释。 */
 static void f_call(struct F *s) {
     (void)s;
     G[3]++;
+#ifdef HAVE_DL
+    if (G[16] == 7) {   /* 视频下载:mars::cdn StartC2CDownload(taskinfo),不需要服务定位 */
+        G[12] = ((dl_fn)g_dlstart)((void *)G[56]);
+        G[2]++; G[11] = 9; return;
+    }
+#endif
     uint64_t *w = (uint64_t *)G[15];
     uint64_t *a = &w[0], *b = &w[8], *c = &w[16];
     ((x8_fn)g_ta)(0, 0, 0, 0, a); if (!a[0]) { G[11] = 1; return; }
@@ -488,6 +499,65 @@ static const char *do_pin(const char *chat, size_t chat_n, int on, uint64_t *cal
 }
 #endif
 
+#ifdef HAVE_DL
+/* 视频下载。taskinfo(0x440)= 抓包模板 + 4 个 std::string(+0x40 任务id/+0x58 cdnvideourl/+0x70 aeskey/
+ * +0x88 保存路径)+ 总长(+DL_SIZEOFF)+ 事件监听 shared_ptr(+0/+8)。监听对象是假的:vtable 全是返回 0 的桩,
+ * 控制块引用数设极大,永不释放;核心只调 OnProgress/OnFinish/日志等通知,桩吞掉即可。 */
+static uint64_t dl_stub(void) { return 0; }
+static void *g_dl_vta[64], *g_dl_vtb[64];
+static unsigned char *g_dl_obj = NULL, *g_dl_ctrl = NULL;
+
+static void dl_init_listener(void) {
+    if (g_dl_obj) return;
+    for (int i = 0; i < 64; i++) g_dl_vta[i] = g_dl_vtb[i] = (void *)dl_stub;
+    g_dl_ctrl = calloc(1, 0x40);
+    ((void **)g_dl_ctrl)[0] = g_dl_vta;
+    *(uint64_t *)(g_dl_ctrl + 8) = 0x40000000ULL;
+    *(uint64_t *)(g_dl_ctrl + 16) = 0x40000000ULL;
+    g_dl_obj = calloc(1, 0x80);
+    ((void **)g_dl_obj)[0] = g_dl_vtb;         /* 主 vtable */
+    ((void **)g_dl_obj)[1] = g_dl_vta;         /* 次基类 vtable(taskinfo+0 指向这里) */
+    ((void **)g_dl_obj)[2] = g_dl_obj;         /* enable_shared_from_this 的弱引用 */
+    ((void **)g_dl_obj)[3] = g_dl_ctrl;
+}
+
+static void dl_set_str(unsigned char *dst, const char *s, size_t n) {
+    char *p = ((new_fn)g_new)(n + 32);
+    memcpy(p, s, n); p[n] = 0;
+    ((uint64_t *)dst)[0] = (uint64_t)(n + 16) | 1;   /* libc++ 长串:cap|1 */
+    ((uint64_t *)dst)[1] = n;
+    ((uint64_t *)dst)[2] = (uint64_t)p;
+}
+
+static const char *do_dlvideo(const char *id, size_t id_n, const char *url, size_t url_n,
+                              const char *aes, size_t aes_n, const char *path, size_t path_n,
+                              uint64_t total, uint64_t *calls_out) {
+    void *ex = executor();
+    if (!logged_in(ex)) return "not_logged_in";
+    dl_init_listener();
+    unsigned char *ti = ((new_fn)g_new)(DL_SIZE);
+    memset(ti, 0, DL_SIZE);
+    static const struct { uintptr_t off; uint64_t val; } words[] = DL_WORDS;
+    for (int i = 0; i < DL_NWORDS; i++) *(uint64_t *)(ti + words[i].off) = words[i].val;
+    ((void **)ti)[0] = g_dl_obj + 8;
+    ((void **)ti)[1] = g_dl_ctrl;
+    dl_set_str(ti + 0x40, id, id_n);
+    dl_set_str(ti + 0x58, url, url_n);
+    dl_set_str(ti + 0x70, aes, aes_n);
+    dl_set_str(ti + 0x88, path, path_n);
+    *(uint64_t *)(ti + DL_SIZEOFF) = total;
+    reset_slots();
+    G[16] = 7;
+    G[56] = (uint64_t)ti;                       /* 泄漏即可:核心可能异步持有 */
+    struct bag g = {0};
+    uint64_t c0 = G[3];
+    launch(ex, NULL, &g);
+    ring_push(&g);
+    *calls_out = c0;
+    return NULL;
+}
+#endif
+
 /* ---------------- 初始化符号 ---------------- */
 static int init_syms(void) {
     char exe[512]; ssize_t en = readlink("/proc/self/exe", exe, sizeof(exe) - 1);
@@ -510,6 +580,9 @@ static int init_syms(void) {
 #ifdef HAVE_PIN
     g_tp = make_tramp((uintptr_t)A(PIN_SVC), 4);
     g_settop = A(PIN_SETTOP);
+#endif
+#ifdef HAVE_DL
+    g_dlstart = A(DL_START);
 #endif
     g_rc = A(Q_ROWCOPY);
     g_sa = A(OFF_STRASSIGN);
@@ -596,6 +669,17 @@ static void handle(const uint8_t *req, size_t rn, struct wr *w) {
         else { char *ch0 = dup0(&tmp, ch, cn); err = do_pin(ch0, cn, on, &calls); }
         for (int i = 0; i < tmp.n; i++) free(tmp.p[i]);
         free(tmp.p);
+#endif
+        if (err) reply_err(w, err);
+        else { w->n = 0; wr_u8(w, 0); wr_u64(w, calls); }
+    } else if (op == 11) {   /* DLVIDEO: id, url, aeskey, path, total(u64) */
+        size_t in_, un, an, pn;
+        const char *id = rd_str(&r, &in_), *url = rd_str(&r, &un), *aes = rd_str(&r, &an), *pth = rd_str(&r, &pn);
+        uint64_t total = rd_u64(&r);
+        const char *err = "dlvideo_unsupported"; uint64_t calls = 0;
+#ifdef HAVE_DL
+        if (r.bad || !in_ || !un || !an || !pn) err = "bad_param";
+        else err = do_dlvideo(id, in_, url, un, aes, an, pth, pn, total, &calls);
 #endif
         if (err) reply_err(w, err);
         else { w->n = 0; wr_u8(w, 0); wr_u64(w, calls); }

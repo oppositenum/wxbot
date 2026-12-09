@@ -917,11 +917,14 @@ async function pageChats(view, id) {
       if (d.ok === false) throw new Error(d.error || '发送失败');
       for (let i = 0; i < 40 && d.job; i++) {
         await sleep(700); const r = await A(id, `/api/send/status?job=${d.job}`).catch(() => null);
-        if (r && !['queued', 'running'].includes(r.status)) { if (!r.ok && r.status !== 'done') toast('发送结果：' + (r.reason || r.status), 'err'); break; }
+        if (r && !['queued', 'running'].includes(r.status)) { if (!r.ok && r.status !== 'done') toast('发送失败：' + sendWhy(r), 'err'); break; }
       }
       loadMsgs(false); setTimeout(() => loadMsgs(false), 1500);
     } catch (e) { toast('发图失败：' + e.message, 'err'); } finally { btn.disabled = false; if ($('#sendHint')) $('#sendHint').textContent = prev; }
   }
+  const SEND_WHY = {direct_too_long: '内容太长（超过 5000 字），请拆成几条再发', direct_empty: '内容是空的', direct_bad_image: '只支持 PNG / JPG / GIF / WEBP 图片',
+    direct_too_large: '文件太大', wechat_upload_failed: '微信上传失败（需要重启微信）', file_unavailable: '文件不存在'};
+  const sendWhy = (r) => SEND_WHY[r.reason] || r.reason || r.status;
   async function send() {
     const t = $('#text'); const content = t.value.trim(); if (!content || !cur) return;
     const btn = $('#sendBtn'); btn.disabled = true;
@@ -929,10 +932,13 @@ async function pageChats(view, id) {
       const body = {to: cur.name || cur.username, chat: cur.username, content};
       if (quote) body.quote = quote.local_id;
       const d = await A(id, '/api/send', {method: 'POST', json: body});
-      t.value = ''; quote = null; drawQuote();
+      const q0 = quote; t.value = ''; quote = null; drawQuote();
       for (let i = 0; i < 40 && d.job; i++) {
         await sleep(700); const r = await A(id, `/api/send/status?job=${d.job}`).catch(() => null);
-        if (r && !['queued', 'running'].includes(r.status)) { if (!r.ok && r.status !== 'done') toast('发送结果：' + (r.reason || r.status), 'err'); break; }
+        if (r && !['queued', 'running'].includes(r.status)) {
+          if (!r.ok && r.status !== 'done') { toast('发送失败：' + sendWhy(r), 'err'); if (r.status === 'not_sent' && !t.value) { t.value = content; quote = q0; drawQuote(); } }
+          break;
+        }
       }
       loadMsgs(false); setTimeout(() => loadMsgs(false), 1500);
     } catch (e) { toast(e.message, 'err'); } finally { btn.disabled = false; t.focus(); }

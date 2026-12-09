@@ -26,7 +26,7 @@ FRIDA_PATHS = [p for p in (os.environ.get("WXBOT_FRIDA_PATH"), "/home/wechat/.wx
                            os.path.join(config.WORK_DIR, "frida")) if p]
 AGENT_JS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "direct_send_agent.js")
 HISTORY = os.path.join(config.WORK_DIR, "direct_send_history.jsonl")
-MAX_CHARS = 2000
+MAX_CHARS = 5000   # 微信自己的上限在 5000~6000 字之间(实测 5000 能发、6000 被拒)
 WAIT_SECONDS = 8.0
 
 # 这些错误码出现时,消息一定没有交给微信(可安全改走其它方式);其余(timeout/frida_error)结果不确定。

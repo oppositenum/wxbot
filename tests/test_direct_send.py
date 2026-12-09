@@ -124,7 +124,7 @@ class DirectSendTest(unittest.TestCase):
 
     def test_rejects_bad_input_without_calling_wechat(self):
         for chat, content, code in [("", "x", "bad_chat"), ("wxid a", "x", "bad_chat"),
-                                    ("wxid_a", "  ", "empty"), ("wxid_a", "x" * 2001, "too_long")]:
+                                    ("wxid_a", "  ", "empty"), ("wxid_a", "x" * (ds.MAX_CHARS + 1), "too_long")]:
             with self.assertRaises(ds.DirectSendError) as cm:
                 ds.send(chat, content)
             self.assertEqual(cm.exception.code, code)

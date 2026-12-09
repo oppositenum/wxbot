@@ -196,6 +196,7 @@ function pageHome(view) {
         <a class="card acct-card add" href="#/add"><div class="plus">＋</div><div style="font-weight:600">添加微信</div><div class="small faint">新建一个容器，扫码登录</div></a>
       </div></div>`;
     bindCardActions(view);
+    $$('[data-uptime]', view).forEach((b) => b.onclick = () => showUptime(acct(b.dataset.uptime)).catch((e) => toast(e.message, 'err')));
     $$('[data-note]', view).forEach((b) => b.onclick = () => editNote(acct(b.dataset.note)).catch((e) => toast(e.message, 'err')));
     $$('[data-sel]', view).forEach((c) => c.onchange = () => { c.checked ? sel.add(c.dataset.sel) : sel.delete(c.dataset.sel); draw(); });
     const sa = $('#selAll', view);
@@ -220,6 +221,33 @@ function pageHome(view) {
   }
   draw(); window.addEventListener('accounts', draw); onLeave(() => window.removeEventListener('accounts', draw));
 }
+const dur = (sec) => {
+  sec = Math.max(0, Math.floor(sec || 0));
+  const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
+  return d ? `${d}天${h}时` : h ? `${h}时${m}分` : m ? `${m}分` : `${sec}秒`;
+};
+const KIND_T = {login: '需要重新登录', process: '微信进程退出', container: '容器停止'};
+const fmtDT = (t) => { const d = new Date(t * 1000), p = (n) => String(n).padStart(2, '0'); return `${d.getMonth() + 1}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
+function uptimeLine(s) {
+  const u = s.uptime; if (!u) return '';
+  const cur = u.state === 'up' ? `稳定在线 <b>${dur(u.streak_secs)}</b>` : `<span style="color:#a5700c">当前离线</span>`;
+  return `<div class="small muted uptime-line" data-uptime="${s.id}" title="点开看掉线明细" style="cursor:pointer;margin-bottom:6px">${cur} · 掉线 ${u.drops} 次 · 重新登录 ${u.relogins} 次${u.availability != null ? ` · 可用率 ${(u.availability * 100).toFixed(1)}%` : ''}</div>`;
+}
+async function showUptime(s) {
+  const r = await api(`/api/console/accounts/${s.id}/uptime`);
+  const u = r.summary;
+  if (!u) return toast('还没有统计数据，稍等一会儿', 'err');
+  const evs = r.events.map((e) => e.type === 'drop'
+    ? `<tr><td>${fmtDT(e.t)}</td><td><span class="badge red">掉线</span></td><td>${esc((STATE[e.state] || {}).t || e.state)}（${KIND_T[e.kind] || ''}）</td><td>此前连续在线 ${dur(e.up_secs)}</td></tr>`
+    : `<tr><td>${fmtDT(e.t)}</td><td><span class="badge green">恢复</span></td><td>${(e.kinds || []).includes('login') ? '重新登录成功' : '恢复在线'}</td><td>离线 ${dur(e.down_secs)}</td></tr>`).join('');
+  await modal({title: `${nm(s)} · 在线稳定性`, cancel: '', ok: '关闭', body: `
+    <div class="grid cols-4" style="margin-bottom:12px">${[
+      ['当前连续在线', u.state === 'up' ? dur(u.streak_secs) : '离线中'], ['最长连续在线', dur(u.longest_secs)],
+      ['掉线 / 重新登录', `${u.drops} / ${u.relogins} 次`], ['可用率', u.availability != null ? (u.availability * 100).toFixed(2) + '%' : '-']]
+      .map(([l, v]) => `<div class="card stat"><div class="n" style="font-size:18px">${v}</div><div class="l">${l}</div></div>`).join('')}</div>
+    <p class="muted small">统计从 ${fmtDT(u.tracked_since)} 开始（每 20 秒采样一次；累计在线 ${dur(u.up_secs)}，离线 ${dur(u.down_secs)}）。掉线原因：${Object.entries(u.by_kind).map(([k, n]) => `${KIND_T[k]} ${n} 次`).join('，')}。控制台自己停机的时段不计入。</p>
+    <div style="max-height:300px;overflow:auto">${evs ? `<table class="tbl" style="width:100%"><tbody>${evs}</tbody></table>` : '<div class="empty">还没有掉线记录 👍</div>'}</div>`});
+}
 const isUp = (s) => !['stopped', 'missing'].includes(s.state);
 function cardHtml(s, checked = false) {
   const chips = [];
@@ -242,7 +270,7 @@ function cardHtml(s, checked = false) {
   return `<div class="card acct-card${checked ? ' picked' : ''}">
     <div class="top"><input type="checkbox" class="acct-sel" data-sel="${s.id}" ${checked ? 'checked' : ''} title="选中后可批量启停">${avatar(s, 'lg')}<div class="grow"><div class="row" style="gap:4px"><h2 class="ellipsis">${esc(nm(s))}</h2><button class="note-btn" data-note="${s.id}" title="${s.label ? '改备注' : '加备注'}">✎</button></div>
       <div class="muted small ellipsis">${s.label && s.name ? esc(s.name) + ' · ' : ''}${esc(s.wxid || '未登录')}</div></div>${badge(s)}</div>
-    <div class="meta"><div class="small muted" style="margin-bottom:8px">${esc(st(s).hint)}</div><div class="chips">${chips.join('')}</div></div>
+    <div class="meta">${uptimeLine(s)}<div class="small muted" style="margin-bottom:8px">${esc(st(s).hint)}</div><div class="chips">${chips.join('')}</div></div>
     <div class="actions"><a class="btn sm" href="#/a/${s.id}">进入</a><a class="btn sm" href="#/a/${s.id}/chats">消息</a>${act}<span class="grow"></span>${power}${remove}</div></div>`;
 }
 function removeBody() {

@@ -26,6 +26,8 @@ from pathlib import Path
 import aiohttp
 from aiohttp import web
 
+import uptime_tracker
+
 ROOT = Path(__file__).resolve().parent
 STATIC = ROOT / "static"
 NOVNC = Path(os.environ.get("CONSOLE_NOVNC_DIR", "/usr/share/novnc"))
@@ -42,6 +44,7 @@ SECRET = (os.environ.get("WXBOT_SECRET") or secrets.token_hex(16)).encode()
 SESSION_HOURS = int(os.environ.get("CONSOLE_SESSION_HOURS", "24"))
 COOKIE = "wxconsole"
 STATUS_TTL = 3.0
+UPTIME_EVERY = 20          # 在线稳定性采样间隔(秒)
 INTERNAL_WEB, INTERNAL_VNC = 5100, 6080
 
 
@@ -629,11 +632,37 @@ async def account_status(acct, fresh=False):
     return st
 
 
+uptime = uptime_tracker.Store(str(DATA / "uptime.json"))
+
+
+async def _uptime_loop():
+    """后台定时采样每个号的状态,记录掉线/重新登录。不依赖页面是否开着。"""
+    while True:
+        try:
+            for a in load_registry()["accounts"]:
+                st = await account_status(a, fresh=True)
+                uptime.feed(a["id"], st.get("state"))
+        except Exception as e:  # noqa: BLE001
+            print(f"[console] 在线统计采样出错:{e}", flush=True)
+        await asyncio.sleep(UPTIME_EVERY)
+
+
 async def api_accounts(request):
     reg = load_registry()
     accts = sorted(reg["accounts"], key=lambda a: (a.get("order", 1000), a.get("created", 0)))
     sts = await asyncio.gather(*(account_status(a, fresh=request.query.get("fresh") == "1") for a in accts))
-    return web.json_response({"accounts": list(sts)})
+    out = []
+    for st in sts:
+        st = dict(st)
+        st["uptime"] = uptime.summary(st.get("id"))
+        out.append(st)
+    return web.json_response({"accounts": out})
+
+
+async def api_uptime(request):
+    """某个号的掉线/重新登录明细(最近 100 条事件)。"""
+    aid = request.match_info["id"]
+    return web.json_response({"summary": uptime.summary(aid), "events": uptime.events(aid, 100)})
 
 
 async def api_scan(request):
@@ -1104,6 +1133,7 @@ async def api_delete(request):
     if not acct.get("managed"):
         reg["ignored"] = sorted(set(reg.get("ignored") or []) | {acct["container"]})
     save_registry(reg)
+    uptime.forget(acct["id"])
     b = _backends.pop(acct["container"], None)
     if b:
         await b.s.close()
@@ -1285,6 +1315,7 @@ def make_app():
         web.get("/api/console/accounts", api_accounts),
         web.post("/api/console/accounts", api_create),
         web.post("/api/console/scan", api_scan),
+        web.get("/api/console/accounts/{id}/uptime", api_uptime),
         web.patch("/api/console/accounts/{id}", api_update),
         web.delete("/api/console/accounts/{id}", api_delete),
         web.post("/api/console/accounts/{id}/action", api_action),
@@ -1319,7 +1350,13 @@ def make_app():
         except Exception as e:  # noqa: BLE001 没挂 docker.sock 时只能用注册表里已有的
             print(f"[console] 扫描容器失败:{e}", flush=True)
 
+        app["uptime_task"] = asyncio.ensure_future(_uptime_loop())
+
     async def on_stop(app):
+        t = app.get("uptime_task")
+        if t:
+            t.cancel()
+        uptime.save()
         for b in _backends.values():
             await b.s.close()
         s = getattr(docker, "_s", None)

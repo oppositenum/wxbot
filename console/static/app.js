@@ -687,20 +687,23 @@ async function pageChats(view, id) {
       if (f) { e.preventDefault(); sendImage(f); }
     };
     $('#imgBtn').onclick = () => $('#imgFile').click();
-    $('#emjBtn').onclick = (ev) => {
-      ev.stopPropagation();
-      const old = $('#emjPop'); if (old) return old.remove();
+    // 表情面板:像手机一样贴在输入框下面把消息往上顶;连点可连发多个,点输入框/发送/Esc/再点按钮收起
+    const closeEmj = () => { const o = $('#emjPop'); if (o) { o.remove(); $('#emjBtn').classList.remove('on'); } };
+    $('#emjBtn').onclick = () => {
+      if ($('#emjPop')) return closeEmj();
       const pop = document.createElement('div'); pop.id = 'emjPop';
       pop.innerHTML = WX_EMOJI.map((n) => `<button type="button" class="emj" data-e="${n}" title="[${WX_CODE[n] || n}]">${emjImg(n)}</button>`).join('');
       pop.onclick = (e) => {
         const b = e.target.closest('[data-e]'); if (!b) return;
         const t = $('#text'), code = `[${WX_CODE[b.dataset.e] || b.dataset.e}]`, i = t.selectionStart ?? t.value.length, j = t.selectionEnd ?? i;
-        t.value = t.value.slice(0, i) + code + t.value.slice(j); t.focus(); t.selectionStart = t.selectionEnd = i + code.length;
+        t.value = t.value.slice(0, i) + code + t.value.slice(j); t.selectionStart = t.selectionEnd = i + code.length;   // 不抢焦点,面板保持打开
       };
-      $('.compose').appendChild(pop);
-      const close = (e) => { if (!pop.contains(e.target)) { pop.remove(); document.removeEventListener('click', close); } };
-      setTimeout(() => document.addEventListener('click', close), 0);
+      $('.compose').appendChild(pop); $('#emjBtn').classList.add('on');
+      const m = $('#msgs'); if (m) m.scrollTop = m.scrollHeight;
     };
+    ta.addEventListener('mousedown', closeEmj);
+    ta.addEventListener('keydown', (e) => { if (e.key === 'Escape' || (e.key === 'Enter' && !e.shiftKey && !e.isComposing)) closeEmj(); });
+    $('#sendBtn').addEventListener('click', closeEmj);
     $('#imgFile').onchange = (ev) => { const f = ev.target.files[0]; if (f) sendImage(f); ev.target.value = ''; };
     if ($('#atBtn')) $('#atBtn').onclick = () => {           // 按钮:插入一个 @ 并打开列表
       const pos = ta.selectionStart, v = ta.value, pre = pos > 0 && !/\s/.test(v[pos - 1]) ? ' ' : '';

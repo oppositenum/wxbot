@@ -274,6 +274,17 @@ def get_msg_video(chat_username, local_id):
     return data, "video/mp4"
 
 
+def get_msg_video_path(chat_username, local_id):
+    """本地完整 mp4 的路径(给 send_file 做 Range/拖动进度条,不整个读进内存);没有返回 (None, 原因)。"""
+    base = _video_base(chat_username, int(local_id))
+    if not base:
+        return None, "no-resource-mapping"
+    hits = video_paths(base)
+    if not hits:
+        return None, "not-downloaded"
+    return max(hits, key=os.path.getsize), "video/mp4"
+
+
 def get_msg_video_thumb(chat_username, local_id):
     """返回视频缩略图 (bytes, 'image/jpeg') 或 (None, reason)。可作 <video poster>。"""
     base = _video_base(chat_username, int(local_id))

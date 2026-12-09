@@ -320,3 +320,9 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; min-height:
 .sel-box { flex: none; width: 18px; height: 18px; margin-top: 8px; border: 1.5px solid #bbb; border-radius: 50%; background: #fff; }
 .sel-box.on { background: var(--primary, #07c160); border-color: var(--primary, #07c160); box-shadow: inset 0 0 0 3px #fff; }
 .sel-box.off { opacity: .35; border-style: dashed; }
+
+/* 视频消息 */
+.vid-box { position: relative; display: inline-block; cursor: pointer; }
+.vid-box img { max-width: 240px; max-height: 280px; border-radius: 8px; display: block; }
+.vid-play { position: absolute; inset: 0; margin: auto; width: 44px; height: 44px; line-height: 44px; text-align: center; border-radius: 50%; background: rgba(0,0,0,.5); color: #fff; font-size: 18px; }
+.vid-player { max-width: 320px; max-height: 360px; border-radius: 8px; background: #000; display: block; }

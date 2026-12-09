@@ -2561,15 +2561,18 @@ def api_msgvoice():
 
 @app.get("/api/msgvideo")
 def api_msgvideo():
+    """完整视频(微信已下载到本地的才有)。直接按文件发,浏览器能拖进度条;没下载返回 404 + 原因。"""
     from core import media
     chat = request.args.get("chat", "")
     lid = request.args.get("id")
     if not chat or not lid:
         return Response(status=400)
-    data, mime = media.get_msg_video(chat, int(lid))
-    if not data:
-        return Response(status=404)
-    return send_file(io.BytesIO(data), mimetype=mime)
+    path, mime = media.get_msg_video_path(chat, int(lid))
+    if not path:
+        return Response(mime, status=404)
+    resp = send_file(path, mimetype=mime, conditional=True)
+    resp.headers["Cache-Control"] = "private, max-age=86400"
+    return resp
 
 
 @app.get("/api/msgvideothumb")

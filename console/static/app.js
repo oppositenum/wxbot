@@ -800,7 +800,10 @@ async function pageChats(view, id) {
     if (m.type === 3) body = `<img src="${P(`/api/msgimage?chat=${encodeURIComponent(cur.username)}&id=${m.local_id}`)}" onclick="lightbox(this.src)" onerror="this.replaceWith('[图片]')">`;
     else if (m.type === 34) body = `<audio controls preload="none" src="${P(`/api/msgvoice?chat=${encodeURIComponent(cur.username)}&id=${m.local_id}`)}" style="height:32px;max-width:220px"></audio><div class="faint small">${esc(m.content)}</div>`;
     else if (m.type === 50) body = `<span class="call-rec">📞 ${esc(String(m.content || '[通话]').replace(/^\[(语音通话|通话)\]\s*/, '') || '通话')}</span>`;
-    else if (m.type === 43) body = `<img src="${P(`/api/msgvideothumb?chat=${encodeURIComponent(cur.username)}&id=${m.local_id}`)}" onerror="this.replaceWith('[视频]')"><div class="faint small">视频</div>`;
+    else if (m.type === 43) {
+      const vq = `chat=${encodeURIComponent(cur.username)}&id=${m.local_id}`;
+      body = `<div class="vid-box" data-vid="${P('/api/msgvideo?' + vq)}"><img src="${P('/api/msgvideothumb?' + vq)}" onerror="this.replaceWith('[视频]')"><span class="vid-play">▶</span></div><div class="faint small">视频 · 点击播放</div>`;
+    }
     else if (m.type === 48 && m.location) {
       const L = m.location, q = L.lat != null ? `https://uri.amap.com/marker?position=${L.lng},${L.lat}&name=${encodeURIComponent(L.name || L.address || '')}` : '';
       body = `<div class="loc-card">📍 <b>${esc(L.name || L.address || '位置')}</b>${L.address && L.name ? `<div class="faint small">${esc(L.address)}</div>` : ''}${L.category ? `<div class="faint small">${esc(L.category.replace(/:/g, ' · '))}${L.price ? ' · 人均¥' + esc(L.price) : ''}${L.hours ? ' · ' + esc(L.hours) : ''}</div>` : ''}${q ? `<a href="${q}" target="_blank" rel="noopener">在地图中打开</a>` : ''}</div>`;
@@ -838,6 +841,18 @@ async function pageChats(view, id) {
       toast('已撤回', 'ok'); loadMsgs(false); setTimeout(() => loadMsgs(false), 1200);
     });
   }
+  async function playVideo(box) {
+    const url = box.dataset.vid; if (!url || box.dataset.busy) return;
+    box.dataset.busy = '1';
+    try {
+      const r = await fetch(url, {headers: {Range: 'bytes=0-0'}});
+      if (!r.ok) { toast('这个视频微信还没下载到本地，暂时没法播放（在微信里点开播放过一次就有了）', 'err'); return; }
+    } catch (e) { toast('视频读取失败：' + e.message, 'err'); return; } finally { delete box.dataset.busy; }
+    const v = document.createElement('video');
+    v.src = url; v.controls = true; v.autoplay = true; v.playsInline = true; v.className = 'vid-player';
+    v.onerror = () => toast('视频播放失败（格式浏览器不支持？）', 'err');
+    box.replaceWith(v);   // 消息列表没变化时不会重画,播放器保持;有新消息重画后回到缩略图
+  }
   async function loadMsgs(force) {
     if (!cur) return; const u = cur.username;
     let ms; try { ms = await A(id, `/api/messages?chat=${encodeURIComponent(u)}&limit=60`); } catch (e) { return; }
@@ -851,6 +866,7 @@ async function pageChats(view, id) {
     box.innerHTML = h || '<div class="empty">没有消息</div>';
     $$('[data-q]', box).forEach((b) => b.onclick = () => { const m = ms.find((x) => String(x.local_id) === b.dataset.q); quote = m; drawQuote(); $('#text').focus(); });
     $$('[data-rev]', box).forEach((b) => b.onclick = () => revokeMsg(b.dataset.rev, b));
+    $$('.vid-box', box).forEach((b) => b.onclick = (e) => { e.stopPropagation(); playVideo(b); });
     if (atBottom) box.scrollTop = box.scrollHeight;
   }
   function setSel(on) {

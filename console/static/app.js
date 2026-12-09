@@ -248,7 +248,13 @@ async function showUptime(s) {
     <p class="muted small">统计从 ${fmtDT(u.tracked_since)} 开始（每 20 秒采样一次；累计在线 ${dur(u.up_secs)}，离线 ${dur(u.down_secs)}）。掉线原因：${Object.entries(u.by_kind).map(([k, n]) => `${KIND_T[k]} ${n} 次`).join('，')}。控制台自己停机的时段不计入。</p>
     <div style="max-height:300px;overflow:auto">${evs ? `<table class="tbl" style="width:100%"><tbody>${evs}</tbody></table>` : '<div class="empty">还没有掉线记录 👍</div>'}</div>`});
 }
-const WX_EMOJI = '微笑 撇嘴 色 发呆 得意 流泪 害羞 闭嘴 睡 大哭 尴尬 发怒 调皮 呲牙 惊讶 难过 酷 冷汗 抓狂 吐 偷笑 愉快 白眼 傲慢 饥饿 困 惊恐 流汗 憨笑 悠闲 奋斗 咒骂 疑问 嘘 晕 疯了 衰 骷髅 敲打 再见 擦汗 抠鼻 鼓掌 糗大了 坏笑 左哼哼 右哼哼 哈欠 鄙视 委屈 快哭了 阴险 亲亲 吓 可怜 菜刀 西瓜 啤酒 咖啡 猪头 玫瑰 凋谢 爱心 心碎 蛋糕 闪电 炸弹 便便 月亮 太阳 礼物 拥抱 强 弱 握手 胜利 抱拳 勾引 拳头 差劲 爱你 OK 嘿哈 捂脸 奸笑 机智 皱眉 耶 吃瓜 加油 汗 天啊 Emm 社会社会 旺柴 好的 打脸 哇 翻白眼 666 让我看看 叹气 苦涩 裂开 合十 庆祝 红包 發 福 鞭炮 烟花'.split(' ');
+const WX_EMOJI = '微笑 撇嘴 色 发呆 酷 流泪 害羞 闭嘴 睡觉 大哭 尴尬 发怒 调皮 呲牙 惊讶 难过 囧 抓狂 吐 偷笑 愉快 白眼 傲慢 困 惊恐 憨笑 悠闲 咒骂 疑问 嘘 晕 衰 骷髅 敲打 再见 擦汗 抠鼻 鼓掌 坏笑 右哼哼 鄙视 委屈 快哭了 阴险 亲亲 可怜 笑脸 生病 脸红 笑哭 恐惧 失望 无语 嘿哈 捂脸 奸笑 机智 皱眉 耶 吃瓜 加油 汗 天啊 Emm 社会社会 旺柴 好的 打脸 哇 翻白眼 666 让我看看 叹气 苦涩 裂开 嘴唇 爱心 心碎 拥抱 强 差劲 握手 胜利 抱拳 勾引 拳头 ok 合十 啤酒 咖啡 蛋糕 玫瑰 凋谢 刀 炸弹 便便 月亮 太阳 庆祝 礼物 红包 發 福 烟花 爆竹 猪头 跳跳 发抖 转圈'.split(' ');
+// 文件名 → 微信里实际的表情代码(多数同名)
+const WX_CODE = {'睡觉': '睡', '笑哭': '破涕为笑', 'ok': 'OK'};
+const WX_BYCODE = Object.fromEntries(WX_EMOJI.map((n) => [WX_CODE[n] || n, n]));
+const emjImg = (n, code) => `<img class="wxe" src="/ui/emoji/${encodeURIComponent(n)}.png" alt="[${code || n}]" title="[${code || n}]" draggable="false">`;
+// 文本里的 [微笑] 渲染成微信表情图(输入是 esc 之后的 html)
+const withEmoji = (h) => h.replace(/\[([^\[\]\s<>&]{1,8})\]/g, (m, c) => WX_BYCODE[c] ? emjImg(WX_BYCODE[c], c) : m);
 const isUp = (s) => !['stopped', 'missing'].includes(s.state);
 function cardHtml(s, checked = false) {
   const chips = [];
@@ -685,10 +691,10 @@ async function pageChats(view, id) {
       ev.stopPropagation();
       const old = $('#emjPop'); if (old) return old.remove();
       const pop = document.createElement('div'); pop.id = 'emjPop';
-      pop.innerHTML = WX_EMOJI.map((n) => `<button type="button" class="emj" data-e="${n}" title="[${n}]">${n}</button>`).join('');
+      pop.innerHTML = WX_EMOJI.map((n) => `<button type="button" class="emj" data-e="${n}" title="[${WX_CODE[n] || n}]">${emjImg(n)}</button>`).join('');
       pop.onclick = (e) => {
         const b = e.target.closest('[data-e]'); if (!b) return;
-        const t = $('#text'), code = `[${b.dataset.e}]`, i = t.selectionStart ?? t.value.length, j = t.selectionEnd ?? i;
+        const t = $('#text'), code = `[${WX_CODE[b.dataset.e] || b.dataset.e}]`, i = t.selectionStart ?? t.value.length, j = t.selectionEnd ?? i;
         t.value = t.value.slice(0, i) + code + t.value.slice(j); t.focus(); t.selectionStart = t.selectionEnd = i + code.length;
       };
       $('.compose').appendChild(pop);
@@ -831,7 +837,7 @@ async function pageChats(view, id) {
       body = `<div class="loc-card">🎬 <b>${esc(m.meta.nickname)}</b>${m.meta.desc ? `<div class="faint small">${esc(m.meta.desc)}</div>` : ''}${m.meta.duration ? `<div class="faint small">视频号 · ${m.meta.duration}秒</div>` : ''}</div>`;
     }
     else if (m.article && !m.refer) body = cardHtml(m.article);
-    else body = linkify(m.content || `[${m.type_name || m.type}]`);
+    else body = withEmoji(linkify(m.content || `[${m.type_name || m.type}]`));
     if (m.refer) body += `<div class="refer">${esc((m.refer.displayname ? m.refer.displayname + '：' : '') + (m.refer.content || ''))}</div>`;
     const who = cur.is_group && !m.is_self ? `<div class="who">${esc(m.sender_name || m.sender)}</div>` : '';
     const d = acct(id).direct || {};

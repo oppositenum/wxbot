@@ -328,5 +328,7 @@ textarea.input { height: auto; padding: 10px 12px; resize: vertical; min-height:
 .vid-player { max-width: 320px; max-height: 360px; border-radius: 8px; background: #000; display: block; }
 
 #emjPop { position: absolute; left: 14px; bottom: 52px; z-index: 20; width: min(420px, calc(100% - 28px)); max-height: 220px; overflow: auto; background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.15); padding: 6px; display: flex; flex-wrap: wrap; gap: 2px; }
-#emjPop .emj { border: 0; background: transparent; cursor: pointer; border-radius: 6px; padding: 4px 8px; font-size: 13px; }
+#emjPop .emj { border: 0; background: transparent; cursor: pointer; border-radius: 6px; padding: 3px; line-height: 0; }
+#emjPop .emj img { width: 30px; height: 30px; }
 #emjPop .emj:hover { background: #eef2f6; }
+.bubble img.wxe, .wxe { width: 22px; height: 22px; vertical-align: -5px; margin: 0 1px; display: inline-block; cursor: default; border-radius: 0; }

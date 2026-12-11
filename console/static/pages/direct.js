@@ -185,16 +185,22 @@
     // 发成语音:音色 = 这个好友在「语音回复」里单独设置的音色,没有就用默认音色;发送形式按「音色与复刻」里的设置
     $('#drTts').onclick = () => busy($('#drTts'), async () => {
       const t = target, text = $('#drText').value.trim(); if (!text) return;
-      let voiceNote = '默认音色';
+      let voices = [], pre = '', sendAs = '';
       try {
         const [vr, tc] = await Promise.all([A(id, '/api/voice_reply'), A(id, '/api/tts/config')]);
-        const v = ((vr.chats || {})[t.username] || {}).voice;
-        if (v) voiceNote = '这个好友专用的「' + (((tc.voices || []).find((x) => x.key === v) || {}).label || v) + '」';
-      } catch (e) { /* 读不到就按默认 */ }
-      if (!await WX.modal({title: '发成语音？', body: `把这段文字读出来发给「${esc(t.name)}」，用${esc(voiceNote)}。`, ok: '发送'})) return;
+        voices = tc.voices || []; sendAs = tc.send_as || '';
+        const own = ((vr.chats || {})[t.username] || {}).voice;
+        pre = voices.some((x) => x.key === own) ? own : (voices.some((x) => x.key === tc.default) ? tc.default : '');
+        if (own && pre === own) voices = voices.map((x) => x.key === own ? Object.assign({}, x, {label: x.label + '（这个好友的专用音色）'}) : x);
+        else voices = voices.map((x) => x.key === tc.default ? Object.assign({}, x, {label: x.label + '（默认）'}) : x);
+      } catch (e) { /* 读不到音色列表就按默认发 */ }
+      const sel = voices.length ? `<div class="field" style="margin-top:10px"><label>音色</label><select class="input" id="ttsVoice">${voices.map((x) => `<option value="${esc(x.key)}" ${x.key === pre ? 'selected' : ''}>${esc(x.label || x.key)}</option>`).join('')}</select></div>` : '';
+      const form = await WX.modal({title: '发成语音', body: `<div>把这段文字读出来，发给「${esc(t.name)}」：</div><div class="faint small" style="margin:6px 0;max-height:80px;overflow:auto;white-space:pre-wrap">${esc(text.slice(0, 200))}${text.length > 200 ? '…' : ''}</div>${sel}${sendAs ? `<div class="faint small" style="margin-top:6px">发送形式：${{voice_bar: '语音条', video: '声波视频', file: '文件(mp3)'}[sendAs] || sendAs}（可在「音色与复刻」里改）</div>` : ''}`, ok: '发送'});
+      if (!form) return;
+      const voice = form.ttsVoice || undefined;
       sending = true; upd(); result('合成并发送中…');
       try {
-        const r = await A(id, '/api/direct/send_tts', {method: 'POST', json: {chat: t.username, name: t.name, text}});
+        const r = await A(id, '/api/direct/send_tts', {method: 'POST', json: {chat: t.username, name: t.name, text, voice}});
         result('✓ 语音' + (r.message ? '：' + r.message : '已交给微信发送'), 'ok'); $('#drText').value = '';
       } catch (e) { result('✗ ' + e.message, 'err'); }
       sending = false; upd(); loadHistory();

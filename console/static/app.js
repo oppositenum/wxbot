@@ -226,26 +226,30 @@ const dur = (sec) => {
   const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
   return d ? `${d}天${h}时` : h ? `${h}时${m}分` : m ? `${m}分` : `${sec}秒`;
 };
-const KIND_T = {login: '需要重新登录', process: '微信进程退出', container: '容器停止'};
+const KIND_T = {login: '需要重新登录', process: '微信进程退出'};
 const fmtDT = (t) => { const d = new Date(t * 1000), p = (n) => String(n).padStart(2, '0'); return `${d.getMonth() + 1}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
 function uptimeLine(s) {
   const u = s.uptime; if (!u) return '';
-  const cur = u.state === 'up' ? `稳定在线 <b>${dur(u.streak_secs)}</b>` : `<span style="color:#a5700c">当前离线</span>`;
+  const cur = u.state === 'up' ? `稳定在线 <b>${dur(u.streak_secs)}</b>` : u.state === 'off' ? `<span class="faint">已停机（不算掉线）</span>` : `<span style="color:#a5700c">当前离线</span>`;
   return `<div class="small muted uptime-line" data-uptime="${s.id}" title="点开看掉线明细" style="cursor:pointer;margin-bottom:6px">${cur} · 掉线 ${u.drops} 次 · 重新登录 ${u.relogins} 次${u.availability != null ? ` · 可用率 ${(u.availability * 100).toFixed(1)}%` : ''}</div>`;
 }
 async function showUptime(s) {
   const r = await api(`/api/console/accounts/${s.id}/uptime`);
   const u = r.summary;
   if (!u) return toast('还没有统计数据，稍等一会儿', 'err');
-  const evs = r.events.map((e) => e.type === 'drop'
+  const evs = r.events.map((e) => e.type === 'stop'
+    ? `<tr><td>${fmtDT(e.t)}</td><td><span class="badge">停机</span></td><td>容器已停止（手动停机，不算掉线）</td><td>${e.up_secs ? '此前连续在线 ' + dur(e.up_secs) : ''}</td></tr>`
+    : e.type === 'resume'
+    ? `<tr><td>${fmtDT(e.t)}</td><td><span class="badge">启动</span></td><td>容器重新启动，已在线</td><td>停机 ${dur(e.off_secs)}</td></tr>`
+    : e.type === 'drop'
     ? `<tr><td>${fmtDT(e.t)}</td><td><span class="badge red">掉线</span></td><td>${esc((STATE[e.state] || {}).t || e.state)}（${KIND_T[e.kind] || ''}）</td><td>此前连续在线 ${dur(e.up_secs)}</td></tr>`
     : `<tr><td>${fmtDT(e.t)}</td><td><span class="badge green">恢复</span></td><td>${(e.kinds || []).includes('login') ? '重新登录成功' : '恢复在线'}</td><td>离线 ${dur(e.down_secs)}</td></tr>`).join('');
   await modal({title: `${nm(s)} · 在线稳定性`, cancel: '', ok: '关闭', body: `
     <div class="grid cols-4" style="margin-bottom:12px">${[
-      ['当前连续在线', u.state === 'up' ? dur(u.streak_secs) : '离线中'], ['最长连续在线', dur(u.longest_secs)],
+      ['当前连续在线', u.state === 'up' ? dur(u.streak_secs) : u.state === 'off' ? '已停机' : '离线中'], ['最长连续在线', dur(u.longest_secs)],
       ['掉线 / 重新登录', `${u.drops} / ${u.relogins} 次`], ['可用率', u.availability != null ? (u.availability * 100).toFixed(2) + '%' : '-']]
       .map(([l, v]) => `<div class="card stat"><div class="n" style="font-size:18px">${v}</div><div class="l">${l}</div></div>`).join('')}</div>
-    <p class="muted small">统计从 ${fmtDT(u.tracked_since)} 开始（每 20 秒采样一次；累计在线 ${dur(u.up_secs)}，离线 ${dur(u.down_secs)}）。掉线原因：${Object.entries(u.by_kind).map(([k, n]) => `${KIND_T[k]} ${n} 次`).join('，')}。控制台自己停机的时段不计入。</p>
+    <p class="muted small">统计从 ${fmtDT(u.tracked_since)} 开始（每 20 秒采样一次；累计在线 ${dur(u.up_secs)}，离线 ${dur(u.down_secs)}）。掉线原因：${Object.entries(u.by_kind).map(([k, n]) => `${KIND_T[k]} ${n} 次`).join('，')}。手动停机 ${u.stops || 0} 次、共 ${dur(u.off_secs)}，停机和控制台自己停机的时段都不计入掉线和可用率。</p>
     <div style="max-height:300px;overflow:auto">${evs ? `<table class="tbl" style="width:100%"><tbody>${evs}</tbody></table>` : '<div class="empty">还没有掉线记录 👍</div>'}</div>`});
 }
 const WX_EMOJI = '微笑 撇嘴 色 发呆 酷 流泪 害羞 闭嘴 睡觉 大哭 尴尬 发怒 调皮 呲牙 惊讶 难过 囧 抓狂 吐 偷笑 愉快 白眼 傲慢 困 惊恐 憨笑 悠闲 咒骂 疑问 嘘 晕 衰 骷髅 敲打 再见 擦汗 抠鼻 鼓掌 坏笑 右哼哼 鄙视 委屈 快哭了 阴险 亲亲 可怜 笑脸 生病 脸红 笑哭 恐惧 失望 无语 嘿哈 捂脸 奸笑 机智 皱眉 耶 吃瓜 加油 汗 天啊 Emm 社会社会 旺柴 好的 打脸 哇 翻白眼 666 让我看看 叹气 苦涩 裂开 嘴唇 爱心 心碎 拥抱 强 差劲 握手 胜利 抱拳 勾引 拳头 ok 合十 啤酒 咖啡 蛋糕 玫瑰 凋谢 刀 炸弹 便便 月亮 太阳 庆祝 礼物 红包 發 福 烟花 爆竹 猪头 跳跳 发抖 转圈'.split(' ');

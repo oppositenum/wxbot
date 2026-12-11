@@ -658,9 +658,9 @@ async function pageChats(view, id) {
       ${x.is_group ? '<button class="btn sm" id="atBtn">@ 成员</button>' : ''}<button class="btn sm" id="selBtn" title="多选消息,合并转发">☑ 多选</button></div>
       <div class="msgs" id="msgs"><div class="empty"><span class="spinner" style="margin:auto"></span></div></div>
       <div class="selbar" id="selbar" style="display:none"></div>
-      <div class="compose"><div id="qbar"></div><textarea id="text" placeholder="输入消息，Enter 发送，Shift+Enter 换行；图片可直接粘贴或拖进来"></textarea>
-      <input type="file" id="imgFile" accept="image/*" style="display:none">
-      <div class="row"><button class="btn sm ghost" id="imgBtn" title="发图片">🖼️ 图片</button><button class="btn sm ghost" id="emjBtn" title="插入微信表情">😊 表情</button><span class="faint small grow" id="sendHint">${s.send_mode === 'direct' ? '直发' : '界面发送'} · 可粘贴/拖图 · 群里写「@成员名」会变成真 @（直发）</span><button class="btn primary" id="sendBtn">发送</button></div></div>`;
+      <div class="compose"><div id="qbar"></div><textarea id="text" placeholder="输入消息，Enter 发送，Shift+Enter 换行；图片/文件可直接粘贴或拖进来"></textarea>
+      <input type="file" id="imgFile" accept="image/*" style="display:none"><input type="file" id="fileFile" multiple style="display:none">
+      <div class="row"><button class="btn sm ghost" id="imgBtn" title="发图片">🖼️ 图片</button><button class="btn sm ghost" id="fileBtn" title="发文件(也可以直接把文件拖进聊天窗口，或粘贴)">📎 文件</button><button class="btn sm ghost" id="emjBtn" title="插入微信表情">😊 表情</button><span class="faint small grow" id="sendHint">${s.send_mode === 'direct' ? '直发' : '界面发送'} · 可粘贴/拖入图片和文件 · 群里写「@成员名」会变成真 @（直发）</span><button class="btn primary" id="sendBtn">发送</button></div></div>`;
     $('#back').onclick = () => $('#chat').classList.remove('open');
     $('#selBtn').onclick = () => setSel(!selMode);
     $('#msgs').onclick = (e) => {
@@ -682,14 +682,20 @@ async function pageChats(view, id) {
       const items = (e.clipboardData && e.clipboardData.items) || [];
       for (const it of items) {
         if (it.type && it.type.startsWith('image/')) { const f = it.getAsFile(); if (f) { e.preventDefault(); sendImage(f); return; } }
+        if (it.kind === 'file') { const f = it.getAsFile(); if (f) { e.preventDefault(); sendFiles([f]); return; } }
       }
     });
     const pane = $('#pane');
-    pane.ondragover = (e) => { e.preventDefault(); };
+    const hasFiles = (e) => e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files');
+    pane.ondragover = (e) => { e.preventDefault(); if (hasFiles(e)) pane.classList.add('dropping'); };
+    pane.ondragleave = (e) => { if (!pane.contains(e.relatedTarget)) pane.classList.remove('dropping'); };
     pane.ondrop = (e) => {
-      const f = e.dataTransfer && [...(e.dataTransfer.files || [])].find((x) => x.type.startsWith('image/'));
-      if (f) { e.preventDefault(); sendImage(f); }
+      pane.classList.remove('dropping');
+      const fs = e.dataTransfer ? [...(e.dataTransfer.files || [])] : [];
+      if (fs.length) { e.preventDefault(); sendFiles(fs); }
     };
+    $('#fileBtn').onclick = () => $('#fileFile').click();
+    $('#fileFile').onchange = (ev) => { const fs = [...ev.target.files]; ev.target.value = ''; if (fs.length) sendFiles(fs, true); };
     $('#imgBtn').onclick = () => $('#imgFile').click();
     // 表情面板:像手机一样贴在输入框下面把消息往上顶;连点可连发多个,点输入框/发送/Esc/再点按钮收起
     const closeEmj = () => { const o = $('#emjPop'); if (o) { o.remove(); $('#emjBtn').classList.remove('on'); } };
@@ -949,6 +955,41 @@ async function pageChats(view, id) {
       }
       loadMsgs(false); setTimeout(() => loadMsgs(false), 1500);
     } catch (e) { toast('发图失败：' + e.message, 'err'); } finally { btn.disabled = false; if ($('#sendHint')) $('#sendHint').textContent = prev; }
+  }
+  // 拖进来/粘贴/选择的文件:图片走图片发送(asFile 时按文件发),视频/音频/其它文件走直发(其它文件发成文件卡片)。发之前确认一次。
+  const FILE_MAX = 100 * 1024 * 1024;
+  const fsize = (n) => n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.ceil(n / 1024) + ' KB';
+  async function sendFiles(files, asFile = false) {
+    if (!cur || !files.length) return;
+    const to = cur;
+    const big = files.filter((f) => f.size > FILE_MAX), ok = files.filter((f) => f.size <= FILE_MAX && f.size > 0);
+    if (big.length) toast(`「${big[0].name}」超过 100MB，发不了`, 'err');
+    if (!ok.length) return;
+    const imgs = asFile ? [] : ok.filter((f) => f.type.startsWith('image/'));
+    const others = ok.filter((f) => !imgs.includes(f));
+    imgs.forEach((f) => sendImage(f));
+    if (!others.length) return;
+    const list = others.map((f) => `<div class="small ellipsis">📎 ${esc(f.name)} <span class="faint">· ${fsize(f.size)}</span></div>`).join('');
+    if (!await modal({title: `发送 ${others.length} 个文件？`, body: `<div style="margin-bottom:6px">发给「${esc(to.name || to.username)}」：</div>${list}<div class="faint small" style="margin-top:8px">${others.some((f) => /^(video|audio)\//.test(f.type)) ? '视频会按视频发，音频会转成语音，' : ''}其它文件以文件卡片发送。</div>`, ok: '发送'})) return;
+    const btn = $('#sendBtn'); btn.disabled = true;
+    const hint = $('#sendHint'), prev = hint && hint.textContent;
+    let okN = 0;
+    try {
+      for (let i = 0; i < others.length; i++) {
+        const f = others[i];
+        if (hint) hint.textContent = `上传并发送 ${i + 1}/${others.length}：${f.name}（${fsize(f.size)}）…`;
+        try {
+          const fd = new FormData();
+          fd.append('chat', to.username); fd.append('name', to.name || ''); fd.append('file', f, f.name);
+          if (asFile || !/^(image|video|audio)\//.test(f.type)) fd.append('as_file', '1');
+          const r = await A(id, '/api/direct/send_image', {method: 'POST', body: fd});
+          if (r && r.ok === false) throw new Error(sendWhy({reason: r.code}) !== r.code ? sendWhy({reason: r.code}) : (r.error || '发送失败'));
+          okN++;
+        } catch (e) { toast(`「${f.name}」发送失败：${e.message}`, 'err'); break; }
+      }
+      if (okN) toast(`已发送 ${okN} 个文件`, 'ok');
+      loadMsgs(false); setTimeout(() => loadMsgs(false), 1500);
+    } finally { btn.disabled = false; if (hint) hint.textContent = prev; }
   }
   const SEND_WHY = {direct_too_long: '内容太长（超过 5000 字），请拆成几条再发', direct_empty: '内容是空的', direct_bad_image: '只支持 PNG / JPG / GIF / WEBP 图片',
     direct_too_large: '文件太大', wechat_upload_failed: '微信上传失败（需要重启微信）', file_unavailable: '文件不存在'};

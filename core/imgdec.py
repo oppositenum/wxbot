@@ -56,6 +56,77 @@ def _tail_byte(head):
     return 0xD9                                          # 默认按 JPEG
 
 
+_XK = {}          # {账号目录: XOR 字节}。同一账号所有图片的 XOR 字节一样(实测),wxgf 靠它解尾
+
+
+def _remember_xor_key(xk):
+    _XK[account_dir()] = xk
+
+
+def _xor_key():
+    """本账号的 XOR 字节:已学到就直接用,否则随手解一个本地缩略图(JPEG)学一次。"""
+    acc = account_dir()
+    if acc in _XK:
+        return _XK[acc]
+    key = img_key()
+    if not key:
+        return None
+    for root in _image_roots():
+        try:
+            names = [n for n in os.listdir(root) if n.endswith("_t.dat")][:5]
+        except OSError:
+            continue
+        for n in names:
+            try:
+                decrypt_dat(open(os.path.join(root, n), "rb").read(), key)
+            except (OSError, ValueError, TypeError):
+                continue
+            if acc in _XK:
+                return _XK[acc]
+    return None
+
+
+_WXGF_CACHE = {}
+
+
+def wxgf_to_jpeg(data):
+    """微信的 wxgf 图(内部是 HEVC 单帧,原图/高清通常是这种)→ JPEG 字节;解不了返回 None。
+    头里可能带 ICC 色彩配置(苹果设备的广色域图),一并写进 JPEG,保证颜色和微信里看到的一致。"""
+    import io
+    import shutil
+    import struct
+    import subprocess
+    k = hashlib.md5(data).hexdigest()
+    if k in _WXGF_CACHE:
+        return _WXGF_CACHE[k]
+    out = None
+    ff = shutil.which("ffmpeg")
+    i = data.find(b"\x00\x00\x00\x01\x40\x01")                 # HEVC VPS
+    if ff and i > 0:
+        try:
+            icc = None
+            a = data.find(b"acsp", 0, i)                          # ICC 签名在配置文件偏移 36
+            if a >= 36:
+                n = struct.unpack(">I", data[a - 36:a - 32])[0]
+                if 128 <= n <= i - (a - 36):
+                    icc = data[a - 36:a - 36 + n]
+            r = subprocess.run([ff, "-v", "error", "-f", "hevc", "-i", "pipe:0", "-frames:v", "1",
+                                "-f", "image2pipe", "-c:v", "png", "pipe:1"],
+                               input=data[i:], capture_output=True, timeout=30)
+            if r.returncode == 0 and r.stdout:
+                from PIL import Image
+                im = Image.open(io.BytesIO(r.stdout)).convert("RGB")
+                buf = io.BytesIO()
+                im.save(buf, "JPEG", quality=92, icc_profile=icc)
+                out = buf.getvalue()
+        except Exception:  # noqa: BLE001
+            out = None
+    if len(_WXGF_CACHE) >= 16:
+        _WXGF_CACHE.pop(next(iter(_WXGF_CACHE)))
+    _WXGF_CACHE[k] = out
+    return out
+
+
 def decrypt_dat(data, key):
     """Decode V2's padded AES prefix, plaintext middle and XOR tail.
 
@@ -84,9 +155,20 @@ def decrypt_dat(data, key):
     out = bytearray(dec[:aes_size])
     out += body[n:middle_end]
     if xor_size:
-        xk = data[-1] ^ _tail_byte(out[:8])
+        if out[:4] == b"wxgf":
+            # wxgf 的结尾字节不固定,没法像 JPEG 那样反推;同一账号的 XOR 字节是固定的,用从 JPEG 学到的
+            xk = _xor_key()
+            if xk is None:
+                return bytes(out)
+        else:
+            xk = data[-1] ^ _tail_byte(out[:8])
+            if out[:3] == b"\xff\xd8\xff" or out[:4] in (b"\x89PNG", b"GIF8"):
+                _remember_xor_key(xk)
         out += bytes(b ^ xk for b in body[middle_end:])
-    return bytes(out)
+    res = bytes(out)
+    if res[:4] == b"wxgf":
+        return wxgf_to_jpeg(res) or res
+    return res
 
 
 _MD5_RE = re.compile(r'md5\s*=\s*"([0-9a-fA-F]{32})"')

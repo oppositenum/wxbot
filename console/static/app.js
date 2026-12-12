@@ -663,6 +663,16 @@ async function pageChats(view, id) {
       <div class="row"><button class="btn sm ghost" id="imgBtn" title="发图片">🖼️ 图片</button><button class="btn sm ghost" id="fileBtn" title="发文件(也可以直接把文件拖进聊天窗口，或粘贴)">📎 文件</button><button class="btn sm ghost" id="emjBtn" title="插入微信表情">😊 表情</button><span class="faint small grow" id="sendHint">${s.send_mode === 'direct' ? '直发' : '界面发送'} · 可粘贴/拖入图片和文件 · 群里写「@成员名」会变成真 @（直发）</span><button class="btn primary" id="sendBtn">发送</button></div></div>`;
     $('#back').onclick = () => $('#chat').classList.remove('open');
     $('#selBtn').onclick = () => setSel(!selMode);
+    $('#msgs').addEventListener('click', async (e) => {      // 语音「转文字」:点一次转一次,结果后台缓存
+      const a = e.target.closest('[data-vt]'); if (!a || a.dataset.busy) return;
+      a.dataset.busy = '1'; const old = a.textContent; a.textContent = '转换中…';
+      try {
+        const r = await A(id, '/api/voice_text', {method: 'POST', json: {chat: cur.username, id: +a.dataset.vt}});
+        if (!r.ok) throw new Error(r.error || '转换失败');
+        const d = document.createElement('div'); d.className = 'vtxt'; d.textContent = r.text; a.replaceWith(d);
+        loadMsgs(true);
+      } catch (err) { toast('语音转文字失败：' + err.message, 'err'); a.textContent = old; delete a.dataset.busy; }
+    });
     $('#msgs').onclick = (e) => {
       if (!selMode) return;
       const row = e.target.closest('.msg[data-lid]'); if (!row) return;
@@ -832,7 +842,7 @@ async function pageChats(view, id) {
     }
     let body;
     if (m.type === 3) body = `<img src="${P(`/api/msgimage?chat=${encodeURIComponent(cur.username)}&id=${m.local_id}`)}" onclick="lightbox(this.src)" onerror="this.replaceWith('[图片]')">`;
-    else if (m.type === 34) body = `<audio controls preload="none" src="${P(`/api/msgvoice?chat=${encodeURIComponent(cur.username)}&id=${m.local_id}`)}" style="height:32px;max-width:220px"></audio><div class="faint small">${esc(m.content)}</div>`;
+    else if (m.type === 34) body = `<audio controls preload="none" src="${P(`/api/msgvoice?chat=${encodeURIComponent(cur.username)}&id=${m.local_id}`)}" style="height:32px;max-width:220px"></audio><div class="faint small">${esc(m.content)}</div>${m.voice_transcript ? `<div class="vtxt">${esc(m.voice_transcript)}</div>` : `<a class="vlink" data-vt="${m.local_id}">转文字</a>`}`;
     else if (m.type === 50) body = `<span class="call-rec">📞 ${esc(String(m.content || '[通话]').replace(/^\[(语音通话|通话)\]\s*/, '') || '通话')}</span>`;
     else if (m.type === 43) {
       const vq = `chat=${encodeURIComponent(cur.username)}&id=${m.local_id}`;

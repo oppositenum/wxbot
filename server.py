@@ -2458,6 +2458,15 @@ def api_messages():
                 row['media_status']=state.get('status','pending')
                 row['media_label']=local_media.LABELS.get(row['media_status'],'等待媒体就绪')
                 row['media_updated']=state.get('updated',0)
+        # 控制台里点「转文字」转过的语音:把缓存的文字带上(微信自带转写优先,已在 row 里)
+        voice_ids=[r['local_id'] for r in rows if r.get('type')==34 and not r.get('voice_transcript') and r.get('local_id')]
+        if voice_ids:
+            from core import voice_transcripts
+            cached=voice_transcripts.get_many(chat, voice_ids)
+            for row in rows:
+                if row.get('local_id') in cached and not row.get('voice_transcript'):
+                    row['voice_transcript']=cached[row['local_id']]
+                    row['voice_transcript_source']='console_stt'
         return jsonify(rows)
     except FileNotFoundError as e:
         return jsonify({"error": str(e)}), 409
@@ -2542,6 +2551,36 @@ def api_media_refresh():
     states=local_media.observe(chat,rows,reset=True)
     local_media.start()
     return jsonify(ok=True, queued=len(states), ui_navigation=False)
+
+
+@app.post("/api/voice_text")
+def api_voice_text():
+    """把一条语音消息转成文字(手动点「转文字」才调,结果缓存)。JSON:chat, id=消息 local_id。"""
+    from core import llm, media, stt, voice_transcripts
+    data = request.get_json(silent=True) or {}
+    chat, lid = str(data.get("chat") or ""), data.get("id")
+    if not chat or not lid:
+        return jsonify(ok=False, error="缺少 chat / id"), 400
+    cached = voice_transcripts.get(chat, lid)
+    if cached:
+        return jsonify(ok=True, text=cached, cached=True)
+    cfg = llm.load_cfg()
+    if not cfg.get("enable_stt"):
+        return jsonify(ok=False, error="这个微信还没开启语音转文字（公共设置 → AI 模型里打开「语音转写」并配好阿里云密钥）"), 409
+    audio, mime = media.get_msg_voice(chat, int(lid))
+    if not audio:
+        return jsonify(ok=False, error="这条语音还没下载到本地，没法转文字（先在微信里点播放一次）"), 404
+    try:
+        text = stt.transcribe(audio, mime=mime, cfg=cfg, strict=True)
+    except llm.CapabilityError as e:
+        return jsonify(ok=False, error=str(e) or "语音转文字没配置好"), 409
+    except Exception as e:  # noqa: BLE001
+        return jsonify(ok=False, error="识别服务出错：" + (str(e)[:120] or e.__class__.__name__)), 502
+    text = (text or "").strip()
+    if not text:
+        return jsonify(ok=False, error="没识别出内容（可能太短或没声音）"), 422
+    voice_transcripts.put(chat, lid, text)
+    return jsonify(ok=True, text=text)
 
 
 @app.get("/api/msgvoice")

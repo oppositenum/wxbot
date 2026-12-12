@@ -1195,7 +1195,10 @@ async def proxy(request, acct=None, tail=None):
         ctype = r.headers.get("Content-Type", "")
         if "text/html" in ctype:
             html = await r.text()
-            resp = web.Response(status=r.status, text=_inject(html, f"/a/{acct['id']}"), content_type="text/html")
+            # 只给真正的网页注入路径修正脚本;后台返回的一句话错误(如 not-downloaded)原样给,别被脚本污染
+            if re.search(r"<(!doctype|html|head|body)", html[:4000], re.I):
+                html = _inject(html, f"/a/{acct['id']}")
+            resp = web.Response(status=r.status, text=html, content_type="text/html")
             resp.set_cookie("wxacct", acct["id"], samesite="Lax")
             return resp
         resp = web.StreamResponse(status=r.status, headers=out_headers)

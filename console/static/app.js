@@ -883,7 +883,12 @@ async function pageChats(view, id) {
       if (!r.ok) {
         toast('这个视频还没下载到本地，正在向微信下载…');
         r = await fetch(url + '&dl=1', {headers: {Range: 'bytes=0-0'}});
-        if (!r.ok) { const why = (await r.text().catch(() => '')).replace(/^[a-z_]+: /, ''); toast('视频下载失败：' + (why || '微信没有返回'), 'err'); return; }
+        if (!r.ok) {
+          // 旧版后台不认 dl=1,只回一句 not-downloaded;代理注入的脚本/标签也不要显示出来
+          const raw = (await r.text().catch(() => '')).replace(/<script[\s\S]*?<\/script>/gi, '').replace(/<[^>]*>/g, '').trim();
+          const why = /^not-downloaded$/i.test(raw) ? '这个微信的后台还没升级「下载未播放视频」，需要先在手机/电脑上点开看一次' : raw.replace(/^[a-z_]+: /, '');
+          toast('视频下载失败：' + (why || '微信没有返回'), 'err'); return;
+        }
       }
     } catch (e) { toast('视频读取失败：' + e.message, 'err'); return; } finally { delete box.dataset.busy; }
     const v = document.createElement('video');

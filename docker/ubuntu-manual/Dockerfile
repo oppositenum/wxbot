@@ -51,13 +51,13 @@ COPY docker/ubuntu-manual/start-ubuntu-wechat /usr/local/bin/start-ubuntu-wechat
 # frida/gum 指纹(两个号先后被微信判「外挂」的主因)。按微信二进制实际 sha256 对应的 profile
 # 生成偏移头再编译;没有 profile 就跳过(回退 Frida/界面)。/usr/local/bin/wechat 包装脚本给
 # 所有 `wechat` 启动(启动脚本、控制台重启)统一加 LD_PRELOAD。源码 docker/wxdirect/。
-COPY docker/wxdirect/gen_offsets.py docker/wxdirect/wxdirect.c /tmp/wxd/
+COPY docker/wxdirect/gen_offsets.py docker/wxdirect/wxdirect.c docker/wxdirect/stealth.c /tmp/wxd/
 COPY docker/wechat-wrapper.sh /tmp/wechat-wrapper.sh
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev \
     && install -d /opt/wxbot \
     && sha=$(sha256sum /opt/wechat/wechat | cut -d' ' -f1) \
     && if PYTHONPATH=/app python3 /tmp/wxd/gen_offsets.py "$sha" > /tmp/wxd/wxdirect_offsets.h 2>/tmp/wxd/err; then \
-         gcc -shared -fPIC -O2 -I/tmp/wxd -o /opt/wxbot/libwxdirect.so /tmp/wxd/wxdirect.c -lpthread \
+         gcc -shared -fPIC -O2 -I/tmp/wxd -o /opt/wxbot/libwxdirect.so /tmp/wxd/wxdirect.c /tmp/wxd/stealth.c -lpthread -ldl \
          && cp /tmp/wechat-wrapper.sh /usr/local/bin/wechat \
          && chmod 0755 /usr/local/bin/wechat \
          && echo "wxdirect: built for $sha"; \

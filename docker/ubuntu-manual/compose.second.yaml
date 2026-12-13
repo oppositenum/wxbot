@@ -5,12 +5,15 @@
 # 注意:/app/work 不在数据卷里,重建前先 docker cp wxbot-second:/app/work 备份,重建后拷回。
 services:
   ubuntu-wechat:
-    image: ${WXBOT_IMAGE_SECOND:-wxbot-ubuntu-manual:wechat-4.1.13}
+    image: ${WXBOT_IMAGE_SECOND:-wxbot-ubuntu-manual:second-hardened-20261213}
     container_name: wxbot-second
     init: true
     restart: unless-stopped
     hostname: ubuntu-pc-b
     mac_address: 00:1b:21:4c:8a:21
+    # 单网卡 + 固定厂商 MAC:真实电脑一般只有一张网卡;两张网卡时顺序会变、其中一张还是随机 MAC
+    networks:
+      - wxbot-net
     shm_size: 1gb
     security_opt:
       - seccomp=unconfined
@@ -41,6 +44,11 @@ services:
       - second-home:/home/wechat
       - ../../accounts:/app/accounts
       - ../../output/ubuntu-manual-images:/home/wechat/Pictures
+
+networks:
+  wxbot-net:
+    external: true
+    name: wxbot-net
 
 volumes:
   second-home:

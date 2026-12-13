@@ -3,7 +3,7 @@
 services:
   ubuntu-wechat:
     # 独立变量:.env 里的 WXBOT_IMAGE 是给根目录 deploy.sh 用的,别让主号跟着它换镜像
-    image: ${WXBOT_IMAGE_MAIN:-wxbot-ubuntu-manual:wechat-4.1.13}
+    image: ${WXBOT_IMAGE_MAIN:-wxbot-ubuntu-manual:w2-hardened-20261213}
     build:
       context: ../..
       dockerfile: docker/ubuntu-manual/Dockerfile
@@ -16,6 +16,9 @@ services:
     # 别再暴露容器 12 位哈希主机名与随机本地管理位 MAC。
     hostname: ${WXBOT_HOSTNAME:-ubuntu-pc}
     mac_address: ${WXBOT_MAC:-00:1b:21:3a:7c:9e}
+    # 单网卡 + 固定厂商 MAC:真实电脑一般只有一张网卡;两张网卡时顺序会变、其中一张还是随机 MAC
+    networks:
+      - wxbot-net
     shm_size: 1gb
     security_opt:
       - seccomp=unconfined
@@ -50,6 +53,11 @@ services:
       - ubuntu-wechat-home:/home/wechat
       - ../../accounts:/app/accounts
       - ../../output/ubuntu-manual-images:/home/wechat/Pictures
+
+networks:
+  wxbot-net:
+    external: true
+    name: wxbot-net
 
 volumes:
   ubuntu-wechat-home:

@@ -707,7 +707,7 @@ async def api_create(request):
         "WXBOT_SECRET": secrets.token_hex(16), "VNC_PASSWORD": os.environ.get("VNC_PASSWORD", secrets.token_hex(8)),
         "WXBOT_SELF_CONTAINER": name, "WXBOT_BOT_AUTOSTART": "1", "WXBOT_SEND_MODE": "direct",
         "WXBOT_API_TOKEN": secrets.token_hex(24),          # 每个号自己的发送接口 token(在「发送接口」页复制)
-        "WXBOT_MEDIA_CAPTURE": os.environ.get("WXBOT_MEDIA_CAPTURE", "1"),
+        "WXBOT_MEDIA_CAPTURE": os.environ.get("WXBOT_MEDIA_CAPTURE", "0"),
         "TZ": os.environ.get("TZ", "Asia/Shanghai"), "SCREEN": os.environ.get("SCREEN", "1920x1080x24"),
         # 本号没单独保存音色 / 大模型时，去控制台读全局配置。控制台容器名在 wxbot-net 上可解析。
         "WXBOT_CONSOLE": os.environ.get("WXBOT_CONSOLE_URL", "http://wxbot-console:5090"),

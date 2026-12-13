@@ -89,7 +89,8 @@ else
   wechat >"$STATE_DIR/wechat.log" 2>&1 &
 fi
 
-if [[ "${WXBOT_MEDIA_CAPTURE:-1}" == "1" ]] \
+# frida 注入是公认的外挂特征(曾导致主号被风控),默认不启动;确需要时显式 WXBOT_ALLOW_FRIDA=1
+if [[ "${WXBOT_ALLOW_FRIDA:-0}" == "1" && "${WXBOT_MEDIA_CAPTURE:-1}" == "1" ]] \
     && [[ -f /app/docker/frida_capture_supervisor.py ]]; then
   (sleep 15; python3 /app/docker/frida_capture_supervisor.py \
     >"$STATE_DIR/frida-capture.log" 2>&1) &

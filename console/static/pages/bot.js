@@ -38,10 +38,14 @@
       const rows = items.filter((x) => (!onlySel || sel.has(x.username)) &&
         (!k || x.name.toLowerCase().includes(k) || x.username.toLowerCase().includes(k) || (x.sub || '').toLowerCase().includes(k)))
         .sort((a, b) => (b.star ? 2 : 0) - (a.star ? 2 : 0) || (sel.has(b.username) ? 1 : 0) - (sel.has(a.username) ? 1 : 0));
-      list.innerHTML = rows.map((x) => `<label class="chat-item bot-cl-item ${sel.has(x.username) ? 'on' : ''}">
+      // 联系人可能上万:只画前 CAP 行(已选的排在最前,始终都画),其余靠搜索找
+      const CAP = 120, hidden = Math.max(0, rows.length - Math.max(CAP, [...rows].filter((x) => sel.has(x.username)).length));
+      const shown = hidden ? rows.slice(0, rows.length - hidden) : rows;
+      list.innerHTML = shown.map((x) => `<label class="chat-item bot-cl-item ${sel.has(x.username) ? 'on' : ''}">
         <input type="checkbox" value="${esc(x.username)}" ${sel.has(x.username) ? 'checked' : ''}>${img(id, x.username)}
         <div class="grow"><div class="n ellipsis">${esc(x.name)}</div><div class="s ellipsis">${esc(x.sub || x.username)}</div></div></label>`).join('')
         || `<div class="empty small">${k ? '没有匹配的' : esc(empty)}</div>`;
+      if (hidden) list.insertAdjacentHTML('beforeend', `<div class="empty small">还有 ${hidden} 个没显示，在上面搜索名字或微信号</div>`);
     };
     list.onchange = (e) => {
       const c = e.target; if (c.type !== 'checkbox') return;

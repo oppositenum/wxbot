@@ -75,6 +75,7 @@ class Provider:
     model_bound = False    # 复刻出来的音色是否绑定模型(换模型要重新复刻)
     auto_enroll_default = True   # 换到没有这个音色的 key 时,是否自动用样本复刻
     clone_opts = []        # 复刻时额外可填的参数 [(名, 说明)]
+    fallback_models = ()   # 当前模型额度用完时,依次改用这些模型
 
     def meta(self):
         return {"id": self.id, "label": self.label, "note": self.note, "models": self.models,
@@ -106,6 +107,7 @@ class Aliyun(Provider):
               ("cosyvoice-v2", "cosyvoice-v2")]
     default_model = "cosyvoice-v3.5-plus"
     model_bound = True
+    fallback_models = ("cosyvoice-v3.5-flash", "cosyvoice-v3.5-plus")
     API = "https://dashscope.aliyuncs.com/api/v1/services/audio/tts/customization"
 
     @staticmethod

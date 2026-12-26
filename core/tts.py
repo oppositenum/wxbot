@@ -297,8 +297,38 @@ def _slot(p, group, model):
     return f"{group}|{model}" if p.model_bound else group
 
 
+def _ids_path():
+    return os.path.join(config.WORK_DIR, "voice_ids.json")
+
+
+def _borrowed_ids():
+    try:
+        with open(_ids_path(), encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _ids(key):
+    """这个音色在各分组/模型下的厂商音色 ID。"""
+    ids = dict(get_voice(key).get("ids") or {})
+    if _using_global()[0]:
+        ids.update(_borrowed_ids().get(key) or {})
+    return {k: x for k, x in ids.items() if x}
+
+
 def _set_id(key, slot, vid):
     with _lock:
+        if _using_global()[0]:
+            # 借用全局音色时单独记,不因为自动复刻就把整份配置抄到本号、从此脱离全局
+            d = _borrowed_ids()
+            d.setdefault(key, {})[slot] = vid
+            os.makedirs(config.WORK_DIR, exist_ok=True)
+            with open(_ids_path() + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(d, f)
+            os.replace(_ids_path() + ".tmp", _ids_path())
+            return
         d = _edit()
         v = (d.get("voices") or {}).get(key)
         if v is None:
@@ -335,40 +365,55 @@ def _ensure_sample(v):
 
 
 def _clone_audio(key, text, log=None):
-    """用复刻音色合成,返回 mp3 字节。按 key 轮询;这个 key 所在分组还没有这个音色时用样本复刻一次。"""
+    """用复刻音色合成,返回 mp3 字节。先用音色配置的模型,额度用完(没有可用 key)就换厂商的备用模型。"""
     from core import voice_keys, voice_providers
     from core.voice_providers import ProviderError
     v = get_voice(key)
     p = voice_providers.get(v["provider"])
-    model = v.get("model") or p.default_model
+    first = v.get("model") or p.default_model
     sample = _ensure_sample(v)
 
-    def enroll(k, slot):
-        if not sample or not os.path.isfile(sample):
-            raise ProviderError("skip", "没有录音样本,不能在这个 key 下复刻")
-        vid = p.enroll(k["key"], sample, key, model, v.get("opts"))
-        _set_id(key, slot, vid)
-        if log:
-            log(f"[语音] {p.label} 在 key 分组 {k['group']} 下复刻了「{v['label']}」")
-        return vid
+    def synth_with(model):
+        def enroll(k, slot):
+            if not sample or not os.path.isfile(sample):
+                raise ProviderError("skip", "没有录音样本,不能在这个 key 下复刻")
+            vid = p.enroll(k["key"], sample, key, model, v.get("opts"))
+            _set_id(key, slot, vid)
+            if log:
+                log(f"[语音] {p.label} 在 key 分组 {k['group']} 下用 {model} 复刻了「{v['label']}」")
+            return vid
 
-    def attempt(k):
-        slot = _slot(p, k["group"], model)
-        ids = (get_voice(key).get("ids") or {})
-        vid = ids.get(slot)
-        if not vid:
-            if ids and not voice_keys.auto_enroll(p.id, p.auto_enroll_default):
-                raise ProviderError("skip", "这个 key 分组没有复刻过这个音色")
-            vid = enroll(k, slot)
+        def attempt(k):
+            slot = _slot(p, k["group"], model)
+            ids = _ids(key)
+            vid = ids.get(slot)
+            if not vid:
+                if ids and not voice_keys.auto_enroll(p.id, p.auto_enroll_default):
+                    raise ProviderError("skip", "这个 key 分组没有复刻过这个音色")
+                vid = enroll(k, slot)
+            try:
+                return p.synth(k["key"], text, vid, model)
+            except ProviderError as e:
+                if e.kind != "voice_missing":
+                    raise
+                _set_id(key, slot, "")      # 音色被厂商删了(如 MiniMax 7 天未用):重新复刻再试一次
+                return p.synth(k["key"], text, enroll(k, slot), model)
+
+        return voice_keys.run(p.id, attempt, log=log, scope=model)
+
+    error = None
+    for model in dict.fromkeys([first, *getattr(p, "fallback_models", ())]):
         try:
-            return p.synth(k["key"], text, vid, model)
+            return synth_with(model)
+        except voice_keys.NoKeyError as e:
+            error = e
         except ProviderError as e:
-            if e.kind != "voice_missing":
+            if model == first:
                 raise
-            _set_id(key, slot, "")          # 音色被厂商删了(如 MiniMax 7 天未用):重新复刻再试一次
-            return p.synth(k["key"], text, enroll(k, slot), model)
-
-    return voice_keys.run(p.id, attempt, log=log)
+            error = e
+        if log:
+            log(f"[语音] 「{v['label']}」用 {model} 合成不了:{error.message[:80]}")
+    raise error
 
 
 def enroll_now(key, log=None):
@@ -383,7 +428,7 @@ def enroll_now(key, log=None):
         vid = p.enroll(k["key"], sample, key, model, v.get("opts"))
         _set_id(key, _slot(p, k["group"], model), vid)
         return vid
-    return voice_keys.run(p.id, attempt, log=log)
+    return voice_keys.run(p.id, attempt, log=log, scope=model)
 
 
 def delete_voice(key):

@@ -156,6 +156,25 @@ class CloneFlowTest(Base):
         with self.assertRaises(tts.TTSError):
             tts.save_voice("my_clone", {"model": "nope"})
 
+    def test_exhausted_model_switches_to_fallback_model(self):
+        tts.add_clone_voice("fb", "备用", "fake", "m1", __file__)
+        self.vk.add("fake", "key-only", group="g")
+        from core.voice_providers import ProviderError
+        real = self.fp.synth
+
+        def synth(key, text, vid, model):
+            if model == "m1":
+                raise ProviderError("exhausted", "free quota")
+            return real(key, text, vid, model)
+
+        self.fp.fallback_models = ("m2",)
+        self.fp.synth = synth
+        self.assertEqual(tts._clone_audio("fb", "你好"), b"MP3")
+        self.assertEqual(tts._clone_audio("fb", "你好"), b"MP3")   # m1 在冷却,直接用 m2,也不重复复刻
+        self.assertEqual(len(self.fp.enrolled), 2)
+        self.assertEqual(self.vk.candidates("fake", "m1"), [])
+        self.assertEqual(len(self.vk.candidates("fake", "m2")), 1)
+
     def test_all_keys_dead_falls_back_to_edge(self):
         from core.voice_providers import ProviderError
         self.vk.add("fake", "KEY-A")

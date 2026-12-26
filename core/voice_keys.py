@@ -9,7 +9,8 @@ group(账号分组):同一个厂商账号下的多个 key 共用复刻音色;不
 
 出错后的处理(厂商把错误归成下面几类,见 core/voice_providers.py):
   rate       限流/并发超限 → 冷却 RATE_COOLDOWN 秒
-  exhausted  余额不足/额度用完/欠费 → 冷却 EXHAUSTED_COOLDOWN 秒(后台可手动恢复)
+  exhausted  余额不足/额度用完/欠费 → 冷却 EXHAUSTED_COOLDOWN 秒(后台可手动恢复);
+             百炼的免费额度按模型算,所以调用时带 scope(模型名)就只冷却这个 key 的这个模型
   auth       key 无效/没权限 → 停用,直到在后台恢复
 其余错误(参数不对、网络超时等)不换 key,直接报出来。
 """
@@ -169,6 +170,18 @@ def _status(st, now):
     return "ok"
 
 
+def _scoped(state, key_id, now):
+    """这个 key 额度用完、还在冷却的模型名。"""
+    pre = key_id + "@"
+    return sorted(k[len(pre):] for k, st in state.items() if k.startswith(pre) and _status(st, now) != "ok")
+
+
+def _clear(state, key_id):
+    state.setdefault(key_id, {}).update(until=0, reason="", error="")
+    for k in [k for k in state if k.startswith(key_id + "@")]:
+        del state[k]
+
+
 def view(provider=None):
     """后台看的:每家的 key(打码)和状态。"""
     with _lock:
@@ -182,10 +195,16 @@ def view(provider=None):
         for k in p.get("keys") or []:
             st = d["state"].get(k["id"]) or {}
             status = "disabled" if not k.get("enabled", True) else _status(st, now)
+            used_up = _scoped(d["state"], k["id"], now)
+            until = st.get("until")
+            if status == "ok" and used_up:          # 只有部分模型用完:状态照样标出来,error 里写是哪个
+                status = "exhausted"
+                until = max(d["state"][f"{k['id']}@{m}"]["until"] for m in used_up)
             keys.append({"id": k["id"], "masked": mask(k["key"]), "label": k.get("label") or "",
                          "group": k.get("group") or "", "enabled": k.get("enabled", True), "status": status,
-                         "until": st.get("until") if status not in ("ok", "disabled") else None,
-                         "error": st.get("error") or "", "uses": st.get("uses", 0), "fails": st.get("fails", 0),
+                         "until": until if status not in ("ok", "disabled") else None,
+                         "error": "".join(f"{m} 额度用完;" for m in used_up) + (st.get("error") or ""),
+                         "uses": st.get("uses", 0), "fails": st.get("fails", 0),
                          "last_ok": st.get("last_ok")})
         out[name] = {"keys": keys, "auto_enroll": p.get("auto_enroll")}
     return out
@@ -221,8 +240,7 @@ def update(provider, key_id, **fields):
         if fields.get("enabled") is not None:
             k["enabled"] = bool(fields["enabled"])
         if fields.get("reset") or fields.get("enabled"):
-            st = d["state"].setdefault(key_id, {})
-            st.update(until=0, reason="", error="")
+            _clear(d["state"], key_id)
         _write(d)
 
 
@@ -231,6 +249,7 @@ def remove(provider, key_id):
         d = _materialize()
         p = d["providers"].get(provider) or {}
         p["keys"] = [k for k in p.get("keys") or [] if k["id"] != key_id]
+        _clear(d["state"], key_id)
         d["state"].pop(key_id, None)
         _write(d)
 
@@ -254,14 +273,15 @@ def _find(d, provider, key_id):
     raise ValueError("没有这个 key")
 
 
-def candidates(provider):
-    """可用的 key,从轮询指针开始排好序。返回 [{id, key, group}]。"""
+def candidates(provider, scope=""):
+    """可用的 key,从轮询指针开始排好序。返回 [{id, key, group}]。scope:要用的模型。"""
     with _lock:
         d = _load()
         p = d["providers"].get(provider) or {}
         keys = [k for k in p.get("keys") or [] if k.get("enabled", True)]
         now = time.time()
-        ok = [k for k in keys if _status(d["state"].get(k["id"]) or {}, now) == "ok"]
+        ok = [k for k in keys if _status(d["state"].get(k["id"]) or {}, now) == "ok"
+              and (not scope or scope not in _scoped(d["state"], k["id"], now))]
         if not ok:
             return []
         start = (p.get("next") or 0) % len(ok)
@@ -271,7 +291,7 @@ def candidates(provider):
     return [{"id": k["id"], "key": k["key"], "group": group_of(k)} for k in ordered]
 
 
-def report(provider, key_id, outcome, error=""):
+def report(provider, key_id, outcome, error="", scope=""):
     """outcome: ok / rate / exhausted / auth / other。"""
     with _lock:
         d = _load()
@@ -285,18 +305,21 @@ def report(provider, key_id, outcome, error=""):
             if outcome == "rate":
                 st.update(until=now + RATE_COOLDOWN, reason="rate")
             elif outcome == "exhausted":
-                st.update(until=now + EXHAUSTED_COOLDOWN, reason="exhausted")
+                if scope:
+                    d["state"][f"{key_id}@{scope}"] = {"until": now + EXHAUSTED_COOLDOWN, "reason": "exhausted"}
+                else:
+                    st.update(until=now + EXHAUSTED_COOLDOWN, reason="exhausted")
             elif outcome == "auth":
                 st.update(until=FOREVER, reason="auth")
         _commit(d)
 
 
-def run(provider, fn, log=None):
+def run(provider, fn, log=None, scope=""):
     """用这家厂商的 key 轮流调 fn(key_entry):key 被限流/用完/失效就记下状态换下一个。
     fn 抛 voice_providers.ProviderError;kind 不在 ROTATE_ON 时直接往上抛。"""
     from core.voice_providers import ProviderError
     tried = []
-    for k in candidates(provider):
+    for k in candidates(provider, scope):
         try:
             out = fn(k)
         except ProviderError as e:
@@ -304,7 +327,7 @@ def run(provider, fn, log=None):
                 tried.append(f"{k['id']}:skip")
                 continue
             if e.kind in ROTATE_ON:
-                report(provider, k["id"], e.kind, e.message)
+                report(provider, k["id"], e.kind, e.message, scope)
                 tried.append(f"{k['id']}:{e.kind}")
                 if log:
                     log(f"[语音] {provider} key {k['id']} {e.kind}:{e.message[:80]},换下一个")

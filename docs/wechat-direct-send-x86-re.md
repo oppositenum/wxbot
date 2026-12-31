@@ -73,6 +73,31 @@
 这是比较保守的估计:ARM 那次全套做完花了两天(有全量 Ghidra 反编译可用);这边 Ghidra/Hopper 桥不可用,
 只能纯靠 capstone 静态索引 + 谨慎的 Frida 动态探测,预计单项目要更久一些。
 
+## 第二轮(同日下午)
+
+- 想确认 `0x4780070` 到底是不是消息发送路径,改用更安全的方式重测:不挂 `Backtracer`,直接在 `0x4780070`
+  **入口**挂钩子,`onEnter` 只做 `Memory.copy` 到预分配缓冲区 + 记 `this.returnAddress`(便宜,没有栈扫描),
+  解析挪到 `setInterval` 里做,完全照抄 `hook_sendmessage.js` 注释里说的规矩("只做 Memory.copy + 存寄存器,
+  不读字符串、不做 backtrace")。结果:**没有命中**(`timeout_no_hit`)。
+  → 第一轮"找到 50 个静态调用点,挑离命中位置最近的 `0x477fbd4`"那个结论只是猜测,**没有被动态验证**,
+  不能当定论用。`0x4780070` 是不是发送路径上的对象,现在存疑,下次不要默认它是对的。
+- 定位到一个更可信的地标:`0x696f560` 开始的函数,里面按顺序注册了一串"消息类型 → 处理器"表项,
+  内联着 `TextMessageHandler`/`ImageMessageHandler` 这两个字符串(SSO 短串,直接 `movups` 写进去),
+  伴随的类型/子类型数字是 `(0x31,2)` `(0x31,6)` `(0x31,0x4a)` `(0x31,0x82)` ...(`0x31=49`,和 ARM 文档里
+  appmsg 的 `type=49` 吻合)。这对应 ARM 文档 1.1 节提到的"按消息类型分发(内含 TextMessageHandler/
+  ImageMessageHandler 字符串)"那个表,是**确认过的**,不是猜测。但这是网络层 CGI 分发表的注册代码,
+  在 ARM 版里这是 SendMessage 调完之后、走 `CoCgiSendRequest`/`mm_cgi.h` 那条路由用的,**不是**我们要挂的
+  更底层的 `SendMessage(svc, &shared_ptr<Req>)` 本体。有用(确认了 type/sub 编号没变),但还不是能直接拿来
+  发消息的那个函数。
+- **这一轮期间微信又崩了一次,原因不是 hook,是我手误**:之前有条探测误点开了文件传输助手里一条公众号文章
+  链接,我用 `xdotool windowclose` 硬关掉那个 `WeChatAppEx`(小程序/文章用的嵌入进程)窗口,日志里对应
+  `GdkWindow unexpectedly destroyed`,几分钟后主进程跟着挂了。教训:**以后不小心点开文章/小程序窗口,
+  不要用 windowclose 硬关,按 Esc 或点原生的关闭按钮**。手动拉起 wechat 进程后这次自动登录成功,没再弹"需在
+  手机上确认"。
+- 鉴于一次会话里崩了两次(一次 FUZZY backtrace,一次我手误关小程序窗口),今天到这停,没再继续挂动态钩子。
+  下次接着做之前,建议每轮探测前都先 `docker exec wxbot pgrep -a wechat` 确认进程在、且只开文件传输助手这一个
+  会话窗口,避免再被其他弹窗打断。
+
 ## 环境细节
 
 - 本地分析用的二进制副本:`/tmp/x93/wechat`(本机,不在仓库里);静态索引:`/tmp/x93/idx.pkl`。
